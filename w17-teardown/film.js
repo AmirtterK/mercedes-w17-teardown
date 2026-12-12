@@ -195,18 +195,18 @@ export function makeConsoleFrame(ui, st) {
     if (shell === 'body') {
       if (cam === 'hero') {
         callouts.push(
-          {name: 'W17 Carbon Tub', sub: '3,400 MM WHEELBASE · 772 KG', at: P(180, 420, 260), label: [370, 175], w: 145, o: vis},
-          {name: 'Active Wings', sub: aero > 0.5 ? 'X-MODE · LOW DRAG' : 'Z-MODE · HIGH DF', at: P(350, 860, CAR.wingZ.rear), label: [985, 185], w: 130, o: vis},
+          {name: 'W17 Carbon Tub', sub: '3,400 MM WHEELBASE · 772 KG', at: P(160, 560, 460), label: [370, 175], w: 145, o: vis},
+          {name: 'Active Wings', sub: aero > 0.5 ? 'X-MODE · LOW DRAG' : 'Z-MODE · HIGH DF', at: P(360, 880, -2360), label: [985, 185], w: 130, o: vis},
         );
       } else if (cam === 'aero') {
         callouts.push(
-          {name: '18" OZ · Pirelli P Zero', sub: '280 MM FRONT · PUSHROD SUSP', at: P(-810, 350, CAR.frontAxleZ), label: [345, 235], w: 145, o: vis},
-          {name: 'Single-Flap Active Wing', sub: 'X-MODE 7° / Z-MODE 28° · 1,900 MM', at: P(360, 155, CAR.wingZ.front - 80), label: [945, 215], w: 155, o: vis},
+          {name: '18" OZ · Pirelli P Zero', sub: '280 MM FRONT · PUSHROD SUSP', at: P(-810, 350, 1610), label: [345, 235], w: 145, o: vis},
+          {name: 'Single-Flap Active Wing', sub: 'X-MODE 7° / Z-MODE 28° · 1,900 MM', at: P(360, 155, 2380), label: [945, 215], w: 155, o: vis},
         );
       }
     } else if (shell === 'xray' || shell === 'naked') {
       callouts.push(
-        {name: 'Radiator Core & ES', sub: 'SIDEPOD COOLING · 4 MJ LI-ION', at: P(418, 275, -115), label: [995, 585], w: 155, o: vis},
+        {name: 'Radiator Core & ES', sub: 'SIDEPOD COOLING · 4 MJ LI-ION', at: P(310, 260, -345), label: [995, 585], w: 155, o: vis},
         {name: '350 kW MGU-K', sub: '50:50 HYBRID · 60,000 RPM', at: P(E.mgukPos[0], E.mgukPos[1], E.mgukPos[2]), label: [345, 570], w: 145, o: vis},
         {name: 'Single Turbo & Wastegates', sub: 'NO MGU-H · 150,000 RPM', at: P(0, E.turboPos[1], E.turboPos[2]), label: [985, 175], w: 155, o: vis},
       );
@@ -252,7 +252,7 @@ export function makeConsoleFrame(ui, st) {
 
 export function makeFilm() {
   return async ({canvas, capture}) => {
-    const st = createW17Stage({canvas});
+    const st = await createW17Stage({canvas});
     const resize = () => st.resize(1600, 900, capture ? devicePixelRatio || 1 : Math.min(devicePixelRatio || 1, 2));
     resize();
     const ui = createConsole(document.getElementById('app'));

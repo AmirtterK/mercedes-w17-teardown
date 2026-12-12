@@ -12,7 +12,7 @@ import {buildW17} from './car.js';
 const V3 = THREE.Vector3;
 export const BG = {top: '#f4f5f7', mid: '#eaecf0', low: '#dfe2e7'};
 
-export function createW17Stage({canvas, look = {}}) {
+export async function createW17Stage({canvas, look = {}}) {
   const lo = !!look.lo;
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -141,7 +141,7 @@ export function createW17Stage({canvas, look = {}}) {
   grid.material.opacity = 0.45;
   scene.add(grid);
 
-  const car = buildW17(look.car);
+  const car = await buildW17(look.car);
   scene.add(car.root);
 
   const size = {w: 1600, h: 900};
@@ -152,7 +152,10 @@ export function createW17Stage({canvas, look = {}}) {
     renderer.setSize(w, h, false);
     composer.setPixelRatio(pr);
     composer.setSize(w, h);
-    camera.aspect = w / h;
+    const aspect = w / Math.max(1, h);
+    camera.aspect = aspect;
+    // Widen vertical FOV slightly on narrow/portrait screens so the 5.4m car stays framed without clipping
+    camera.fov = aspect < 1 ? 38 : aspect < 1.4 ? 31 : 26;
     camera.updateProjectionMatrix();
   };
 

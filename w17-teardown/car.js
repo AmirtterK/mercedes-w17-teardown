@@ -1,13 +1,21 @@
 // Mercedes-AMG F1 W17 E PERFORMANCE (2026) & M17 E PERFORMANCE Power Unit 3D builder.
-// High-detail sculpted F1 model: lofted bodywork, airfoil wings, teardrop carbon suspension,
-// detailed cockpit/mirrors/brakes, finned radiators, Kevlar fuel bladder, gold heat shielding,
-// and full Brixworth M17 90° V6 with velocity trumpets, I-beam rods, spiral turbo & twin wastegates.
+// Uses the real 29-mesh 2026 Mercedes W17 GLB exterior/cockpit/wheels/brakes with surgical engine-bay
+// cutaway & X-ray transparency, integrated directly around the animated Brixworth M17 90° V6 power unit.
 import * as THREE from 'three';
-import {buildAeroStrut, buildAirfoilWing, buildSpiralVolute, loftCurve, makeW17Textures} from './aero.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {buildSpiralVolute, loftCurve, makeW17Textures} from './aero.js';
 import {BANK, bankXY, CAR, chargeOf, CYL, E, liftEx, liftIn, piston, psi, VALVE} from './kin.js';
+import glbBase64 from './w17_web.glb';
 
 const V3 = THREE.Vector3;
 const D2R = Math.PI / 180;
+
+function decodeBase64ToBuffer(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
 
 function ovalRing(cx, y0, y1, rx, skewTop = 0.72, botFlat = 0.72) {
   const ym = (y0 + y1) * 0.5;
@@ -94,93 +102,93 @@ function trumpetGeo() {
   return new THREE.LatheGeometry(pts, 22);
 }
 
-function wheelMesh(radius, width, rimR, mats) {
-  const g = new THREE.Group();
-  const hw = width / 2;
-  const prof = [
-    new V3(rimR, -hw * 0.86, 0),
-    new V3(rimR + 30, -hw * 0.98, 0),
-    new V3(radius - 18, -hw, 0),
-    new V3(radius, -hw * 0.84, 0),
-    new V3(radius, hw * 0.84, 0),
-    new V3(radius - 18, hw, 0),
-    new V3(rimR + 30, hw * 0.98, 0),
-    new V3(rimR, hw * 0.86, 0),
-  ];
-  const tyreGeo = new THREE.LatheGeometry(prof, 48);
-  tyreGeo.rotateZ(Math.PI / 2);
-  const tyre = new THREE.Mesh(tyreGeo, mats.rubber);
-  tyre.castShadow = true;
-  tyre.receiveShadow = true;
-  g.add(tyre);
+// Materials in the GLB that make up the outer bodywork/engine-cover/sidepods (cut open in NAKED, ghosted in X-RAY)
+const CUT_MATS = new Set([
+  'mercedes_paint.007',
+  'mercedes_paint2.007',
+  'mercedes_decals.005',
+  'mercedes_number_63.005',
+  'mercedes_carbon1.007',
+  'mercedes_carbon3.007',
+  'generics.007',
+  'mercedes_detail.007',
+]);
 
-  for (const s of [-1, 1]) {
-    const decal = new THREE.Mesh(new THREE.RingGeometry(rimR + 6, radius - 14, 48), mats.pirelliDecal);
-    decal.rotation.y = s > 0 ? Math.PI / 2 : -Math.PI / 2;
-    decal.position.x = s * (hw * 0.985);
-    g.add(decal);
-  }
-
-  // Sculpted 18-inch OZ forged magnesium barrel + concave wheel aero lip + 10 Y-spokes
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(rimR, rimR, width * 0.84, 36, 1, true), mats.rimDark);
-  barrel.rotation.z = Math.PI / 2;
-  g.add(barrel);
-
-  const aeroRing = new THREE.Mesh(new THREE.RingGeometry(118, rimR - 6, 36), mats.carbonDark);
-  aeroRing.rotation.y = Math.PI / 2;
-  aeroRing.position.x = hw * 0.56;
-  g.add(aeroRing);
-
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(58, 52, width * 0.58, 24), mats.rimDark);
-  hub.rotation.z = Math.PI / 2;
-  g.add(hub);
-
-  const nut = new THREE.Mesh(new THREE.CylinderGeometry(28, 22, width * 0.82, 16), mats.petronas);
-  nut.rotation.z = Math.PI / 2;
-  g.add(nut);
-
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2;
-    const spoke = new THREE.Mesh(new THREE.CylinderGeometry(6, 11, rimR - 46, 8), mats.rimDark);
-    spoke.position.set(hw * 0.42, Math.cos(a) * ((rimR + 44) / 2), Math.sin(a) * ((rimR + 44) / 2));
-    spoke.rotation.x = a;
-    g.add(spoke);
-  }
-  return g;
+function attachCutawayShader(mat, cutUniform) {
+  mat.customProgramCacheKey = () => 'w17_cutaway';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uCut = cutUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uCut;\nvarying vec3 vWPos;')
+      .replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+        if (uCut > 0.5) {
+          bool inBay = vWPos.z < -0.14 && vWPos.z > -1.70 && vWPos.y > 0.14 && abs(vWPos.x) < 0.66;
+          if (inBay) discard;
+        }`,
+      );
+  };
 }
 
-export function buildW17() {
+export async function buildW17() {
   const root = new THREE.Group();
+
+  // ------------------------------------------------------------ 1. LOAD REAL 2026 MERCEDES W17 GLB
+  const loader = new GLTFLoader();
+  const gltf = await new Promise((resolve, reject) => {
+    loader.parse(decodeBase64ToBuffer(glbBase64), '', resolve, reject);
+  });
+
+  const glbGroup = gltf.scene;
+  // GLB tyres rest at Y = -0.044 m -> lift +0.044 m so tyres rest flush on y = 0 studio floor
+  glbGroup.position.set(0, 0.044, 0);
+  root.add(glbGroup);
+
+  const cutUniform = {value: 0};
+  const glbMeshes = [];
+  glbGroup.traverse((obj) => {
+    if (!obj.isMesh) return;
+    obj.castShadow = true;
+    obj.receiveShadow = true;
+    const origMat = obj.material;
+    const matName = origMat?.name || '';
+    const isCuttable = CUT_MATS.has(matName);
+
+    if (origMat) {
+      origMat.envMapIntensity = 0.72;
+      if (isCuttable) attachCutawayShader(origMat, cutUniform);
+    }
+
+    let xrayMat = null;
+    if (isCuttable && origMat) {
+      xrayMat = origMat.clone();
+      xrayMat.transparent = true;
+      xrayMat.opacity = matName.includes('paint') || matName.includes('decals') ? 0.18 : 0.24;
+      xrayMat.depthWrite = false;
+      xrayMat.side = THREE.DoubleSide;
+      xrayMat.customProgramCacheKey = () => 'w17_xray';
+    }
+    glbMeshes.push({mesh: obj, origMat, xrayMat, isCuttable, matName});
+  });
+
+  // ------------------------------------------------------------ 2. INTERNAL PACKAGING & BRIXWORTH M17 V6 CORE (millimetres -> metres)
   const world = new THREE.Group();
   world.scale.setScalar(0.001);
   root.add(world);
 
   const tex = makeW17Textures();
   const M = {
-    carbon: new THREE.MeshStandardMaterial({
-      color: '#252830',
-      map: tex.cTex,
-      bumpMap: tex.cBump,
-      bumpScale: 0.6,
-      roughness: 0.44,
-      metalness: 0.2,
-      envMapIntensity: 0.6,
-    }),
     carbonDark: new THREE.MeshStandardMaterial({color: '#17191e', bumpMap: tex.cBump, bumpScale: 0.4, roughness: 0.44, metalness: 0.24, envMapIntensity: 0.55}),
-    silver: new THREE.MeshStandardMaterial({color: '#c4c9d1', roughness: 0.36, metalness: 0.85, envMapIntensity: 0.7}),
     petronas: new THREE.MeshStandardMaterial({color: '#00cbb8', roughness: 0.34, metalness: 0.25, envMapIntensity: 0.6}),
-    ineos: new THREE.MeshStandardMaterial({color: '#c8102e', roughness: 0.40, metalness: 0.2}),
-    rubber: new THREE.MeshStandardMaterial({color: '#1b1d21', roughness: 0.82, metalness: 0.05, envMapIntensity: 0.35}),
-    pirelliDecal: new THREE.MeshBasicMaterial({map: tex.pirelliTex, transparent: true, side: THREE.DoubleSide, depthWrite: false}),
-    rimDark: new THREE.MeshStandardMaterial({color: '#282c34', roughness: 0.38, metalness: 0.72}),
-    brakeDisc: new THREE.MeshStandardMaterial({map: tex.discTex, roughness: 0.62, metalness: 0.35, side: THREE.DoubleSide}),
-    caliper: new THREE.MeshStandardMaterial({color: '#c9cfd8', roughness: 0.28, metalness: 0.88}),
     steel: new THREE.MeshStandardMaterial({color: '#d2d6dc', roughness: 0.26, metalness: 0.95}),
     titanium: new THREE.MeshStandardMaterial({color: '#a3a9b2', roughness: 0.32, metalness: 0.88}),
     alu: new THREE.MeshStandardMaterial({color: '#d2d6dc', roughness: 0.34, metalness: 0.82}),
     radiatorCore: new THREE.MeshStandardMaterial({map: tex.radTex, roughness: 0.42, metalness: 0.65}),
     goldFoil: new THREE.MeshStandardMaterial({map: tex.goldTex, roughness: 0.34, metalness: 0.82, envMapIntensity: 0.85}),
-    steerScreen: new THREE.MeshBasicMaterial({map: tex.steerTex}),
     bronze: new THREE.MeshStandardMaterial({color: '#b9884e', roughness: 0.32, metalness: 0.88}),
     inconel: new THREE.MeshStandardMaterial({color: '#9b8d7e', roughness: 0.38, metalness: 0.84}),
     copperHV: new THREE.MeshStandardMaterial({color: '#e56318', roughness: 0.34, metalness: 0.38}),
@@ -199,17 +207,8 @@ export function buildW17() {
     fuelCell: new THREE.MeshStandardMaterial({color: '#b88e48', roughness: 0.55, metalness: 0.12, transparent: true, opacity: 0.90}),
     mgukGlow: new THREE.MeshStandardMaterial({color: '#00d2be', roughness: 0.32, metalness: 0.4, emissive: '#00a896', emissiveIntensity: 0.35}),
     turboGlow: new THREE.MeshStandardMaterial({color: '#d4743b', roughness: 0.36, metalness: 0.78, emissive: '#a83c0c', emissiveIntensity: 0.25, side: THREE.DoubleSide}),
-    rearWingMat: new THREE.MeshStandardMaterial({map: tex.rearWingTex, roughness: 0.40, metalness: 0.25}),
-    endplateMat: new THREE.MeshStandardMaterial({map: tex.endplateTex, roughness: 0.40, metalness: 0.22}),
   };
 
-  const shellMats = {
-    nose: new THREE.MeshStandardMaterial({map: tex.noseTex, bumpMap: tex.cBump, bumpScale: 0.25, roughness: 0.36, metalness: 0.4, envMapIntensity: 0.68, transparent: true, opacity: 1, side: THREE.DoubleSide}),
-    sidepod: new THREE.MeshStandardMaterial({map: tex.sidepodTex, bumpMap: tex.cBump, bumpScale: 0.35, roughness: 0.38, metalness: 0.28, envMapIntensity: 0.62, transparent: true, opacity: 1, side: THREE.DoubleSide}),
-    cover: new THREE.MeshStandardMaterial({map: tex.coverTex, bumpMap: tex.cBump, bumpScale: 0.25, roughness: 0.36, metalness: 0.46, envMapIntensity: 0.68, transparent: true, opacity: 1, side: THREE.DoubleSide}),
-    carbon: new THREE.MeshStandardMaterial({color: '#1e2127', map: tex.cTex, bumpMap: tex.cBump, bumpScale: 0.45, roughness: 0.46, metalness: 0.22, envMapIntensity: 0.58, transparent: true, opacity: 1, side: THREE.DoubleSide}),
-    petronas: new THREE.MeshStandardMaterial({color: '#00d2be', roughness: 0.34, metalness: 0.25, transparent: true, opacity: 1, side: THREE.DoubleSide}),
-  };
   const coreCoverMats = {
     carbon: new THREE.MeshPhysicalMaterial({color: '#1b1e24', roughness: 0.32, metalness: 0.15, transparent: true, opacity: 1, side: THREE.DoubleSide}),
     alu: new THREE.MeshPhysicalMaterial({color: '#cfd4dc', roughness: 0.30, metalness: 0.72, transparent: true, opacity: 1, side: THREE.DoubleSide}),
@@ -223,573 +222,119 @@ export function buildW17() {
     return m;
   };
 
-  const addAeroLink = (parent, pA, pB, chord = 30, thick = 10) => {
-    const {geo, mid, dir} = buildAeroStrut(pA, pB, chord, thick);
-    const m = add(parent, geo, M.carbonDark);
-    m.position.copy(mid);
-    m.quaternion.setFromUnitVectors(new V3(0, 0, 1), dir);
-    return m;
-  };
-
-  // ============================================================ 1. SCULPTED CARBON FLOOR, FLOOR CURLS & DIFFUSER
-  const floorGroup = new THREE.Group();
-  world.add(floorGroup);
-
-  const fl = new THREE.Shape();
-  fl.moveTo(0, 960);
-  fl.bezierCurveTo(220, 940, 390, 740, 620, 620);
-  fl.bezierCurveTo(830, 520, 885, 420, 885, 220);
-  fl.lineTo(885, -960);
-  fl.bezierCurveTo(885, -1080, 660, -1120, 580, -1240);
-  fl.bezierCurveTo(540, -1420, 535, -1820, 495, -2170);
-  fl.lineTo(-495, -2170);
-  fl.bezierCurveTo(-535, -1820, -540, -1420, -580, -1240);
-  fl.bezierCurveTo(-660, -1120, -885, -1080, -885, -960);
-  fl.lineTo(-885, 220);
-  fl.bezierCurveTo(-885, 420, -830, 520, -620, 620);
-  fl.bezierCurveTo(-390, 740, -220, 940, 0, 960);
-  const floorGeo = extrudeCurved(fl, 16, 2, 24);
-  floorGeo.rotateX(Math.PI / 2);
-  const floorMesh = add(floorGroup, floorGeo, M.carbon);
-  floorMesh.position.y = CAR.rideHeight + 10;
-
-  // Sculpted Airfoil Floor-Edge Wing + Forward Venturi Fences + Vortex Strakes
-  for (const s of [-1, 1]) {
-    const edgeWing = buildAirfoilWing(
-      (u) => ({
-        x: s * (872 + Math.sin(u * Math.PI) * 18),
-        y: CAR.rideHeight + 24 + Math.sin(u * Math.PI) * 10,
-        z: 180 - u * 1100,
-        chord: 62,
-        thick: 14,
-        twistDeg: s * 12,
-      }),
-      18,
-      14,
-    );
-    add(floorGroup, edgeWing, M.carbonDark);
-    add(
-      floorGroup,
-      tubeFromPts([[s * 876, CAR.rideHeight + 24, 180], [s * 892, CAR.rideHeight + 30, -340], [s * 878, CAR.rideHeight + 24, -910]], 8, 22, 8),
-      M.petronas,
-    );
-    // Forward floor fences (curved vertical vanes)
-    for (const [fx, fz, h] of [[420, 620, 95], [560, 570, 105], [700, 490, 90]]) {
-      const fsh = new THREE.Shape();
-      fsh.moveTo(0, 0);
-      fsh.bezierCurveTo(60, h * 0.9, 140, h, 210, h * 0.65);
-      fsh.lineTo(220, 0);
-      fsh.closePath();
-      const fg = extrudeCurved(fsh, 7, 1, 10);
-      fg.rotateY(Math.PI / 2);
-      const fm = add(floorGroup, fg, M.carbonDark);
-      fm.position.set(s * fx, CAR.rideHeight + 16, fz);
-    }
-  }
-  const plank = add(floorGroup, new THREE.BoxGeometry(290, 10, 2600), M.titanium);
-  plank.position.set(0, CAR.rideHeight - 1, -460);
-
-  const diffWing = buildAirfoilWing(
-    (u) => ({x: (u - 0.5) * 940, y: CAR.rideHeight + 82, z: -1950, chord: 480, thick: 24, twistDeg: -16}),
-    16,
-    18,
-  );
-  add(floorGroup, diffWing, M.carbonDark);
-  for (const x of [-330, -165, 0, 165, 330]) {
-    const strake = new THREE.Shape();
-    strake.moveTo(0, 0);
-    strake.lineTo(440, 115);
-    strake.lineTo(440, 185);
-    strake.lineTo(0, 45);
-    strake.closePath();
-    const sg = extrudeCurved(strake, 8, 1, 8);
-    sg.rotateY(Math.PI / 2);
-    const sm = add(floorGroup, sg, M.carbonDark);
-    sm.position.set(x, CAR.rideHeight + 14, -1740);
-  }
-
-  // ============================================================ 2. SCULPTED MONOCOQUE, NOSE, COCKPIT, HALO & MIRRORS
-  const chassisGroup = new THREE.Group();
-  world.add(chassisGroup);
-
-  const noseLoft = loftCurve(
-    [
-      {z: 2495, eval: ovalRing(0, 152, 204, 58, 0.72, 0.85)},
-      {z: 2220, eval: ovalRing(0, 146, 258, 102, 0.74, 0.8)},
-      {z: 1820, eval: ovalRing(0, 128, 338, 154, 0.76, 0.75)},
-      {z: 1320, eval: ovalRing(0, 104, 412, 206, 0.78, 0.7)},
-      {z: 620, eval: ovalRing(0, 82, 456, 266, 0.82, 0.65)},
-    ],
-    40,
-    36,
-  );
-  add(chassisGroup, noseLoft, shellMats.nose);
-
-  // Sculpted nose wing mounting pylons + forward nose camera pods + pitot tube
-  for (const s of [-1, 1]) {
-    const pySh = new THREE.Shape();
-    pySh.moveTo(0, 0);
-    pySh.lineTo(155, 0);
-    pySh.bezierCurveTo(130, 58, 70, 68, 0, 62);
-    pySh.closePath();
-    const pyg = extrudeCurved(pySh, 14, 1, 10);
-    pyg.rotateY(Math.PI / 2);
-    const pym = add(chassisGroup, pyg, M.carbonDark);
-    pym.position.set(s * 62, 114, 2245);
-
-    // Front wing camera fairing pods on nose flanks
-    const camPod = add(chassisGroup, new THREE.CylinderGeometry(11, 14, 72, 12), M.carbonDark);
-    camPod.rotation.z = Math.PI / 2;
-    camPod.position.set(s * 145, 225, 1980);
-  }
-  // Nose pitot mast
-  const pitot = add(chassisGroup, new THREE.CylinderGeometry(2.5, 4, 95, 8), M.steel);
-  pitot.position.set(0, 355, 1540);
-  pitot.rotation.x = 0.2;
-
-  // Curved Cockpit Coaming U-Shell + Aero Windscreen Deflector
-  for (const s of [-1, 1]) {
-    const coam = loftCurve(
-      [
-        {z: 620, eval: ovalRing(s * 225, 84, 452, 68, 0.68, 0.7)},
-        {z: 260, eval: ovalRing(s * 265, 82, 462, 74, 0.68, 0.7)},
-        {z: -140, eval: ovalRing(s * 260, 82, 465, 76, 0.68, 0.7)},
-        {z: -460, eval: ovalRing(s * 235, 86, 480, 74, 0.68, 0.7)},
-      ],
-      24,
-      20,
-    );
-    add(chassisGroup, coam, M.carbon);
-    add(chassisGroup, tubeFromPts([[s * 252, 444, 580], [s * 282, 452, 180], [s * 276, 456, -240]], 9, 20, 8), M.petronas);
-  }
-
-  // Cockpit interior: contoured carbon floor, curved bucket seat + headrest + 6-point harness + gold firewall!
-  const cockFloor = add(chassisGroup, new THREE.BoxGeometry(440, 36, 1000), M.carbonDark);
-  cockFloor.position.set(0, 78, 40);
-  const seatLoft = loftCurve(
-    [
-      {z: 180, eval: ovalRing(0, 105, 145, 165, 0.85, 0.8)},
-      {z: -10, eval: ovalRing(0, 110, 190, 162, 0.85, 0.8)},
-      {z: -165, eval: ovalRing(0, 140, 420, 148, 0.8, 0.8)},
-    ],
-    24,
-    14,
-  );
-  add(chassisGroup, seatLoft, M.carbonDark);
-  for (const s of [-1, 1]) {
-    add(chassisGroup, tubeFromPts([[s * 72, 360, -145], [s * 76, 225, -40], [s * 55, 155, 65]], 10, 12, 8), M.petronas);
-  }
-  // Gold Mylar heat-shielded rear survival bulkhead (visible in X-RAY & NAKED!)
-  const rearBulkhead = add(chassisGroup, new THREE.BoxGeometry(500, 410, 26), M.carbonDark);
-  rearBulkhead.position.set(0, 285, -470);
-  const goldShield = add(chassisGroup, new THREE.PlaneGeometry(460, 380), M.goldFoil);
-  goldShield.position.set(0, 285, -485);
-  goldShield.rotation.y = Math.PI;
-
-  // Detailed F1 Steering Wheel with OLED screen, rotary dials & carbon shift paddles
-  const steerCol = add(chassisGroup, new THREE.CylinderGeometry(14, 14, 240, 14), M.steel);
-  steerCol.rotation.x = Math.PI / 2 - 0.22;
-  steerCol.position.set(0, 378, 410);
-  const steerBody = add(chassisGroup, new THREE.BoxGeometry(260, 140, 22), M.carbonDark);
-  steerBody.position.set(0, 410, 292);
-  steerBody.rotation.x = -0.22;
-  const steerDisp = add(chassisGroup, new THREE.PlaneGeometry(246, 126), M.steerScreen);
-  steerDisp.position.set(0, 412, 279);
-  steerDisp.rotation.x = -0.22;
-  steerDisp.rotation.y = Math.PI;
-  for (const s of [-1, 1]) {
-    const grip = add(chassisGroup, new THREE.CylinderGeometry(18, 18, 125, 12), M.rubber);
-    grip.position.set(s * 124, 405, 290);
-    grip.rotation.x = -0.22;
-  }
-
-  // Sculpted Titanium Halo + Dorsal Aero Fairing + Twin Wing Mirrors on Aero Stalks
-  add(chassisGroup, tubeFromPts([[0, 465, 625], [0, 645, 455]], 21, 12, 12), M.titanium);
-  for (const s of [-1, 1]) {
-    add(
-      chassisGroup,
-      tubeFromPts([[0, 645, 455], [s * 210, 650, 285], [s * 265, 605, -75], [s * 228, 505, -345]], 24, 28, 12),
-      M.carbonDark,
-    );
-    // Wing mirror aero stalks + sculpted mirror housings on sidepod shoulders
-    addAeroLink(chassisGroup, [s * 290, 460, 235], [s * 495, 515, 250], 26, 7);
-    addAeroLink(chassisGroup, [s * 440, 470, 245], [s * 495, 515, 250], 22, 6);
-    const mirrorLoft = loftCurve(
-      [
-        {z: 315, eval: ovalRing(s * 505, 492, 542, 48, 0.72, 0.72)},
-        {z: 225, eval: ovalRing(s * 508, 496, 538, 52, 0.72, 0.72)},
-      ],
-      18,
-      8,
-    );
-    add(chassisGroup, mirrorLoft, M.carbon);
-  }
-
-  // Sculpted Airbox Roll Hoop + INEOS Intake Lip + T-Cam with Twin Lenses
-  const airboxLoft = loftCurve(
-    [
-      {z: -290, eval: ovalRing(0, 480, 920, 118, 0.56, 0.7)},
-      {z: -440, eval: ovalRing(0, 460, 935, 134, 0.52, 0.7)},
-    ],
-    28,
-    12,
-  );
-  add(chassisGroup, airboxLoft, M.carbon);
-  const airboxRim = add(chassisGroup, new THREE.TorusGeometry(82, 15, 12, 28), M.ineos);
-  airboxRim.position.set(0, 818, -290);
-  const tCamLoft = loftCurve(
-    [
-      {z: -360, eval: ovalRing(0, 938, 962, 128, 0.75, 0.75)},
-      {z: -415, eval: ovalRing(0, 938, 962, 128, 0.75, 0.75)},
-    ],
-    18,
-    6,
-  );
-  add(chassisGroup, tCamLoft, M.carbonDark);
-
-  // ============================================================ 3. CURVED AIRFOIL ACTIVE AERO WINGS (NO BEAM WING)
-  const aeroGroup = new THREE.Group();
-  world.add(aeroGroup);
-
-  const fwMainGeo = buildAirfoilWing(
-    (s) => {
-      const x = (s - 0.5) * CAR.frontWingWidth;
-      const ax = Math.abs(x) / 950;
-      return {x, y: 102 + ax * 14, z: CAR.wingZ.front + 60 - ax * 130, chord: 220 - ax * 28, thick: 22, twistDeg: 7};
-    },
-    32,
-    24,
-  );
-  add(aeroGroup, fwMainGeo, M.carbon);
-
-  const fwMidGeo = buildAirfoilWing(
-    (s) => {
-      const x = (s - 0.5) * 1840;
-      const ax = Math.abs(x) / 920;
-      return {x, y: 126 + ax * 16, z: CAR.wingZ.front - 75 - ax * 120, chord: 165 - ax * 24, thick: 18, twistDeg: 14};
-    },
-    32,
-    24,
-  );
-  add(aeroGroup, fwMidGeo, M.carbonDark);
-
-  const fwFlapPivot = new THREE.Group();
-  fwFlapPivot.position.set(0, 148, CAR.wingZ.front - 145);
-  aeroGroup.add(fwFlapPivot);
-  for (const side of [-1, 1]) {
-    const flapGeo = buildAirfoilWing(
-      (s) => {
-        const x = side * (165 + s * 735);
-        const ax = Math.abs(x) / 900;
-        return {x, y: 14 + ax * 12, z: -65 - ax * 95, chord: 155 - ax * 30, thick: 16, twistDeg: 0};
-      },
-      20,
-      20,
-    );
-    add(fwFlapPivot, flapGeo, M.carbon);
-    add(fwFlapPivot, tubeFromPts([[side * 165, 16, -135], [side * 550, 22, -180], [side * 890, 28, -225]], 6, 16, 8), M.petronas);
-  }
-
-  const fwEpShape = new THREE.Shape();
-  fwEpShape.moveTo(260, 0);
-  fwEpShape.bezierCurveTo(220, 120, 140, 210, -100, 225);
-  fwEpShape.lineTo(-280, 200);
-  fwEpShape.bezierCurveTo(-290, 90, -280, 20, -260, 0);
-  fwEpShape.closePath();
-  const fwEpGeo = extrudeCurved(fwEpShape, 14, 2, 16);
-  fwEpGeo.rotateY(Math.PI / 2);
-  for (const s of [-1, 1]) {
-    const ep = add(aeroGroup, fwEpGeo, M.endplateMat);
-    ep.position.set(s * 945, 92, CAR.wingZ.front - 140);
-    const dive = buildAirfoilWing(
-      (u) => ({x: s * (952 + u * 36), y: 190 + u * 8, z: CAR.wingZ.front - 110, chord: 160, thick: 10, twistDeg: 16}),
-      6,
-      14,
-    );
-    add(aeroGroup, dive, M.carbonDark);
-  }
-
-  for (const s of [-1, 1]) {
-    const pCurve = new THREE.Shape();
-    pCurve.moveTo(0, 0);
-    pCurve.bezierCurveTo(60, 220, 40, 380, -30, 460);
-    pCurve.lineTo(-95, 455);
-    pCurve.bezierCurveTo(-30, 320, -20, 160, -65, 0);
-    pCurve.closePath();
-    const pg = extrudeCurved(pCurve, 14, 1.5, 14);
-    pg.rotateY(Math.PI / 2);
-    const pillar = add(aeroGroup, pg, M.carbonDark);
-    pillar.position.set(s * 76, 330, CAR.wingZ.rear + 145);
-
-    const rwEp = new THREE.Shape();
-    rwEp.moveTo(220, 0);
-    rwEp.bezierCurveTo(210, 190, 175, 340, 95, 415);
-    rwEp.lineTo(-220, 425);
-    rwEp.bezierCurveTo(-240, 240, -195, 110, -140, 0);
-    rwEp.closePath();
-    const rweg = extrudeCurved(rwEp, 14, 2, 16);
-    rweg.rotateY(Math.PI / 2);
-    const rwe = add(aeroGroup, rweg, M.endplateMat);
-    rwe.position.set(s * 515, 515, CAR.wingZ.rear - 25);
-  }
-
-  const rwMainGeo = buildAirfoilWing(
-    (s) => {
-      const x = (s - 0.5) * 1010;
-      const ax = Math.abs(x) / 505;
-      return {x, y: 745 + ax * 18, z: CAR.wingZ.rear + 55, chord: 230, thick: 24, twistDeg: 22};
-    },
-    24,
-    24,
-  );
-  add(aeroGroup, rwMainGeo, M.carbon);
-
-  const rwMidGeo = buildAirfoilWing(
-    (s) => {
-      const x = (s - 0.5) * 1000;
-      const ax = Math.abs(x) / 500;
-      return {x, y: 798 + ax * 14, z: CAR.wingZ.rear - 45, chord: 145, thick: 16, twistDeg: 26};
-    },
-    24,
-    20,
-  );
-  add(aeroGroup, rwMidGeo, M.carbonDark);
-
-  const rwFlapPivot = new THREE.Group();
-  rwFlapPivot.position.set(0, 865, CAR.wingZ.rear - 95);
-  aeroGroup.add(rwFlapPivot);
-  const rwFlapGeo = buildAirfoilWing((s) => ({x: (s - 0.5) * 995, y: 8, z: -78, chord: 165, thick: 16, twistDeg: 4}), 24, 20);
-  add(rwFlapPivot, rwFlapGeo, M.rearWingMat);
-  const rwPod = add(rwFlapPivot, new THREE.CylinderGeometry(14, 18, 120, 14), M.carbonDark);
-  rwPod.rotation.x = Math.PI / 2;
-  rwPod.position.set(0, 14, -22);
-
-  // ============================================================ 4. TEARDROP PUSHROD SUSPENSION, DRILLED BRAKES & 18" WHEELS
-  const suspGroup = new THREE.Group();
-  world.add(suspGroup);
-
-  const wheels = [];
-  const addCorner = (isFront, side) => {
-    const z = isFront ? CAR.frontAxleZ : CAR.rearAxleZ;
-    const trackHalf = (isFront ? CAR.frontTrack : CAR.rearTrack) / 2;
-    const tyreW = isFront ? CAR.frontTyreW : CAR.rearTyreW;
-    const xWheel = side * trackHalf;
-    const yWheel = CAR.tyreR;
-    const innerX = side * (isFront ? 195 : 165);
-
-    // Teardrop aero wishbones & pushrod (no cheap grey tubes!)
-    addAeroLink(suspGroup, [innerX, yWheel + 68, z + 190], [xWheel - side * 90, yWheel + 55, z], 34, 10);
-    addAeroLink(suspGroup, [innerX, yWheel + 68, z - 190], [xWheel - side * 90, yWheel + 55, z], 34, 10);
-    addAeroLink(suspGroup, [innerX, yWheel - 115, z + 175], [xWheel - side * 90, yWheel - 105, z], 36, 11);
-    addAeroLink(suspGroup, [innerX, yWheel - 115, z - 175], [xWheel - side * 90, yWheel - 105, z], 36, 11);
-    addAeroLink(suspGroup, [innerX, yWheel + 125, z - 35], [xWheel - side * 105, yWheel - 85, z + 28], 28, 10);
-
-    // Drilled Carbone Industries C/C brake rotor + sculpted Brembo 6-piston caliper + carbon brake duct scoop
-    const disc = add(suspGroup, new THREE.CylinderGeometry(164, 164, 30, 32), M.brakeDisc);
-    disc.rotation.z = Math.PI / 2;
-    disc.position.set(xWheel - side * 42, yWheel, z);
-    const caliper = add(suspGroup, new THREE.CylinderGeometry(42, 46, 128, 12), M.caliper);
-    caliper.position.set(xWheel - side * 42, yWheel - 55, z - 85);
-    caliper.rotation.x = 0.55;
-    const scoop = add(suspGroup, new THREE.CylinderGeometry(165, 165, 24, 24, 1, false, -0.75, 1.5), M.carbonDark);
-    scoop.rotation.z = Math.PI / 2;
-    scoop.position.set(xWheel - side * 72, yWheel, z);
-
-    const w = wheelMesh(CAR.tyreR, tyreW, CAR.rimR, M);
-    w.position.set(xWheel, yWheel, z);
-    if (side < 0) w.rotation.y = Math.PI;
-    suspGroup.add(w);
-    wheels.push({mesh: w, side});
-  };
-  addCorner(true, 1);
-  addCorner(true, -1);
-  addCorner(false, 1);
-  addCorner(false, -1);
-
-  // ============================================================ 5. SCULPTED KINKED-UPWARD SIDEPODS, ENGINE COVER & SHARK FIN
-  const bodyShell = new THREE.Group();
-  world.add(bodyShell);
-
-  for (const s of [-1, 1]) {
-    const spGeo = loftCurve(
-      [
-        {z: 365, eval: ovalRing(s * 395, 225, 485, 138, 0.74, 0.85)},
-        {z: 100, eval: ovalRing(s * 448, 125, 505, 192, 0.72, 0.75)},
-        {z: -320, eval: ovalRing(s * 425, 112, 480, 190, 0.68, 0.7)},
-        {z: -740, eval: ovalRing(s * 325, 148, 430, 152, 0.66, 0.68)},
-        {z: -1160, eval: ovalRing(s * 215, 185, 365, 108, 0.64, 0.68)},
-        {z: -1580, eval: ovalRing(s * 125, 205, 315, 68, 0.65, 0.7)},
-      ],
-      36,
-      34,
-    );
-    add(bodyShell, spGeo, shellMats.sidepod);
-
-    const inlet = add(bodyShell, new THREE.CylinderGeometry(116, 94, 46, 24), M.carbonDark);
-    inlet.rotation.x = Math.PI / 2;
-    inlet.scale.set(1.06, 0.84, 1);
-    inlet.position.set(s * 398, 355, 362);
-  }
-
-  const cowlLoft = loftCurve(
-    [
-      {z: -150, eval: ovalRing(0, 260, 485, 255, 0.74, 0.7)},
-      {z: -320, eval: ovalRing(0, 255, 520, 268, 0.7, 0.7)},
-      {z: -480, eval: ovalRing(0, 250, 540, 272, 0.68, 0.7)},
-    ],
-    28,
-    14,
-  );
-  add(bodyShell, cowlLoft, shellMats.carbon);
-
-  const coverLoft = loftCurve(
-    [
-      {z: -295, eval: ovalRing(0, 445, 922, 138, 0.52, 0.7)},
-      {z: -490, eval: ovalRing(0, 320, 892, 248, 0.44, 0.65)},
-      {z: -840, eval: ovalRing(0, 225, 765, 242, 0.36, 0.65)},
-      {z: -1260, eval: ovalRing(0, 165, 595, 178, 0.32, 0.65)},
-      {z: -1720, eval: ovalRing(0, 145, 415, 108, 0.35, 0.7)},
-    ],
-    40,
-    34,
-  );
-  add(bodyShell, coverLoft, shellMats.cover);
-
-  const finCurve = new THREE.Shape();
-  finCurve.moveTo(-460, 880);
-  finCurve.lineTo(-1680, 415);
-  finCurve.lineTo(-1725, 415);
-  finCurve.lineTo(-1725, 625);
-  finCurve.bezierCurveTo(-1540, 710, -1100, 835, -460, 918);
-  finCurve.closePath();
-  const finGeo = extrudeCurved(finCurve, 10, 1, 18);
-  finGeo.rotateY(-Math.PI / 2);
-  add(bodyShell, finGeo, shellMats.carbon);
-  add(bodyShell, tubeFromPts([[0, 915, -475], [0, 785, -1120], [0, 625, -1715]], 7, 18, 8), shellMats.petronas);
-
-  // ============================================================ 6. INTERNAL PACKAGING: FINNED RADIATORS, KEVLAR BLADDER, INTERCOOLER, ROCKERS
+  // Packaging group seated INSIDE the real W17 GLB engine bay (visible in X-RAY & NAKED)
   const pkgGroup = new THREE.Group();
   world.add(pkgGroup);
 
-  // Finned Sidepod Radiators with cast end-tanks & silicone coolant hoses
+  // Gold Mylar heat-shielded survival bulkhead firewall
+  const goldShield = add(pkgGroup, new THREE.PlaneGeometry(420, 340), M.goldFoil);
+  goldShield.position.set(0, 290, -455);
+  goldShield.rotation.y = Math.PI;
+
+  // Twin Angled Finned Sidepod Radiators (tucked cleanly inside GLB sidepod cavity)
   for (const s of [-1, 1]) {
     const radGrp = new THREE.Group();
-    radGrp.position.set(s * 418, 275, -115);
-    radGrp.rotation.z = s * 0.42;
-    radGrp.rotation.y = s * -0.14;
+    radGrp.position.set(s * 310, 260, -345);
+    radGrp.rotation.z = s * 0.44;
+    radGrp.rotation.y = s * -0.18;
     pkgGroup.add(radGrp);
-    add(radGrp, new THREE.BoxGeometry(72, 215, 490), M.radiatorCore);
-    for (const yTank of [-114, 114]) {
-      const tank = add(radGrp, new THREE.CylinderGeometry(24, 24, 500, 14), M.alu);
+    add(radGrp, new THREE.BoxGeometry(52, 165, 360), M.radiatorCore);
+    for (const yTank of [-88, 88]) {
+      const tank = add(radGrp, new THREE.CylinderGeometry(17, 17, 368, 14), M.alu);
       tank.rotation.x = Math.PI / 2;
       tank.position.y = yTank;
     }
     add(
       pkgGroup,
-      tubeFromPts([[s * 380, 248, -370], [s * 235, 260, -540], [s * 115, 290, -665]], 16, 16, 10),
+      tubeFromPts([[s * 290, 245, -520], [s * 205, 265, -605], [s * 115, 295, -675]], 14, 16, 10),
       M.carbonDark,
     );
   }
 
-  // Finned Charge-Air Intercooler with aluminum end-tanks
+  // Finned Charge-Air Intercooler forward of V6 plenum
   const icGrp = new THREE.Group();
-  icGrp.position.set(0, 395, -565);
+  icGrp.position.set(0, 385, -545);
   pkgGroup.add(icGrp);
-  add(icGrp, new THREE.BoxGeometry(195, 112, 95), M.radiatorCore);
-  for (const xT of [-108, 108]) {
-    const itk = add(icGrp, new THREE.CylinderGeometry(28, 28, 116, 14), M.alu);
+  add(icGrp, new THREE.BoxGeometry(190, 105, 90), M.radiatorCore);
+  for (const xT of [-104, 104]) {
+    const itk = add(icGrp, new THREE.CylinderGeometry(24, 24, 108, 14), M.alu);
     itk.position.x = xT;
   }
 
-  // Sculpted Kevlar Fuel Cell Bladder (no yellow cube!) + billet filler cap & braided fuel rail line
+  // Sculpted Kevlar Fuel Cell Bladder + billet cap
   const fuelLoft = loftCurve(
     [
-      {z: -215, eval: ovalRing(0, 165, 385, 145, 0.72, 0.72)},
-      {z: -340, eval: ovalRing(0, 160, 415, 165, 0.68, 0.75)},
-      {z: -458, eval: ovalRing(0, 175, 405, 152, 0.70, 0.75)},
+      {z: -210, eval: ovalRing(0, 175, 375, 138, 0.72, 0.72)},
+      {z: -330, eval: ovalRing(0, 170, 405, 155, 0.68, 0.75)},
+      {z: -445, eval: ovalRing(0, 180, 395, 144, 0.70, 0.75)},
     ],
     26,
     14,
   );
   add(pkgGroup, fuelLoft, M.fuelCell);
-  const fuelCap = add(pkgGroup, new THREE.CylinderGeometry(24, 26, 22, 16), M.alu);
-  fuelCap.position.set(0, 422, -335);
+  const fuelCap = add(pkgGroup, new THREE.CylinderGeometry(22, 24, 20, 16), M.alu);
+  fuelCap.position.set(0, 412, -325);
 
-  // Detailed Energy Store (ES) HV Battery Pack + finned Control Electronics + Orange HV conduits & connectors
+  // Energy Store (ES) HV Battery Pack + Control Electronics (CE) + Orange HV Busbars
   const esLoft = loftCurve(
     [
-      {z: 40, eval: ovalRing(0, 74, 142, 168, 0.85, 0.85)},
-      {z: -460, eval: ovalRing(0, 74, 142, 168, 0.85, 0.85)},
+      {z: 20, eval: ovalRing(0, 105, 168, 155, 0.85, 0.85)},
+      {z: -455, eval: ovalRing(0, 105, 168, 155, 0.85, 0.85)},
     ],
     20,
     8,
   );
   add(pkgGroup, esLoft, M.alu);
-  for (const zz of [-50, -170, -290, -410]) {
-    const rib = add(pkgGroup, new THREE.BoxGeometry(342, 12, 18), M.petronas);
-    rib.position.set(0, 140, zz);
+  for (const zz of [-60, -180, -300, -410]) {
+    const rib = add(pkgGroup, new THREE.BoxGeometry(316, 12, 18), M.petronas);
+    rib.position.set(0, 166, zz);
   }
   const ceLoft = loftCurve(
     [
-      {z: -465, eval: ovalRing(-145, 162, 222, 78, 0.8, 0.8)},
-      {z: -620, eval: ovalRing(-145, 162, 222, 78, 0.8, 0.8)},
+      {z: -465, eval: ovalRing(-145, 175, 232, 74, 0.8, 0.8)},
+      {z: -620, eval: ovalRing(-145, 175, 232, 74, 0.8, 0.8)},
     ],
     16,
     6,
   );
   add(pkgGroup, ceLoft, M.carbonDark);
-
-  for (const xOff of [145, 175]) {
+  for (const xOff of [140, 168]) {
     add(
       pkgGroup,
-      tubeFromPts([[xOff, 118, -460], [xOff + 18, 125, -575], [E.mgukPos[0], E.mgukPos[1], E.mgukPos[2] + 95]], 10, 18, 10),
+      tubeFromPts([[xOff, 145, -455], [xOff + 16, 150, -575], [E.mgukPos[0], E.mgukPos[1], E.mgukPos[2] + 95]], 10, 18, 10),
       M.copperHV,
     );
   }
 
-  // Sculpted 8-Speed Longitudinal Carbon Gearbox + Inboard Pushrod Torsion Dampers / Bellcranks
+  // Sculpted 8-Speed Longitudinal Carbon Gearbox + Inboard Pushrod Coil-Over Dampers
   const gbLoft = loftCurve(
     [
-      {z: -1110, eval: ovalRing(0, 92, 345, 138, 0.65, 0.7)},
-      {z: -1440, eval: ovalRing(0, 102, 325, 126, 0.65, 0.7)},
-      {z: -1760, eval: ovalRing(0, 118, 305, 105, 0.68, 0.72)},
+      {z: -1100, eval: ovalRing(0, 115, 345, 130, 0.65, 0.7)},
+      {z: -1420, eval: ovalRing(0, 125, 325, 118, 0.65, 0.7)},
+      {z: -1720, eval: ovalRing(0, 138, 305, 98, 0.68, 0.72)},
     ],
     28,
     18,
   );
   add(pkgGroup, gbLoft, M.carbonDark);
-  // Visible inboard damper coil-overs & rocker bellcranks atop gearbox!
   for (const s of [-1, 1]) {
-    const damper = add(pkgGroup, new THREE.CylinderGeometry(18, 18, 135, 14), M.titanium);
+    const damper = add(pkgGroup, new THREE.CylinderGeometry(17, 17, 130, 14), M.titanium);
     damper.rotation.x = Math.PI / 2;
-    damper.position.set(s * 72, 345, -1625);
-    const coil = add(pkgGroup, helixGeo(22, 3.2, 6, 95, 70), M.petronas);
+    damper.position.set(s * 70, 345, -1590);
+    const coil = add(pkgGroup, helixGeo(21, 3.0, 6, 92, 70), M.petronas);
     coil.rotation.x = Math.PI / 2;
-    coil.position.set(s * 72, 345, -1675);
-    const ds = add(pkgGroup, new THREE.CylinderGeometry(18, 18, 660, 14), M.steel);
+    coil.position.set(s * 70, 345, -1635);
+    const ds = add(pkgGroup, new THREE.CylinderGeometry(16, 16, 620, 14), M.steel);
     ds.rotation.z = Math.PI / 2;
     ds.rotation.y = s * -0.14;
-    ds.position.set(s * 455, 295, CAR.rearAxleZ);
+    ds.position.set(s * 430, 315, -1760);
   }
 
-  const crashLoft = loftCurve(
-    [
-      {z: -1765, eval: ovalRing(0, 155, 305, 78, 0.7, 0.7)},
-      {z: -2340, eval: ovalRing(0, 185, 275, 42, 0.75, 0.75)},
-    ],
-    20,
-    12,
-  );
-  add(pkgGroup, crashLoft, M.carbon);
-  const rainLight = add(pkgGroup, new THREE.BoxGeometry(44, 68, 16), M.ineos);
-  rainLight.position.set(0, 230, -2345);
-
-  // ============================================================ 7. BRIXWORTH M17 1.6L 90° V6 POWER UNIT CORE
+  // ------------------------------------------------------------ 3. BRIXWORTH M17 1.6L 90° V6 POWER UNIT CORE
   const puGroup = new THREE.Group();
-  puGroup.position.set(0, E.crankY, E.centerZ);
+  puGroup.position.set(0, E.crankY + 28, E.centerZ); // raised 28mm cleanly above GLB floor inside bay
   world.add(puGroup);
 
-  // Sculpted dry-sump crankcase + ribbed billet bedplate
   const sumpLoft = loftCurve(
     [
       {z: 175, eval: ovalRing(0, -72, -32, 92, 0.8, 0.8)},
@@ -869,7 +414,6 @@ export function buildW17() {
       ring.position.y = yy;
     }
 
-    // Contoured rounded cylinder head & cam cover (no boxy blocks!)
     const headLoft = loftCurve(
       [
         {z: 42, eval: ovalRing(0, E.deck, E.deck + 36, 46, 0.78, 0.85)},
@@ -892,7 +436,6 @@ export function buildW17() {
     const camCover = add(g, camCovLoft, coreCoverMats.carbon, false);
     camCover.renderOrder = 4;
 
-    // Individual Bell-Mouth Velocity Stack (Intake Trumpet) above each cylinder's intake port!
     const trumpet = add(g, trpGeo, M.alu);
     trumpet.position.set(-out * 22, E.deck + 66, 0);
     trumpet.rotation.z = out * 0.42;
@@ -941,7 +484,6 @@ export function buildW17() {
     const wPin = add(pist, new THREE.CylinderGeometry(7, 7, 54, 14), M.steel);
     wPin.rotation.x = Math.PI / 2;
 
-    // Forged Tapered I-Beam Titanium Con-Rod
     const rod = new THREE.Group();
     puGroup.add(rod);
     rod.position.z = cy.z - E.centerZ;
@@ -953,7 +495,6 @@ export function buildW17() {
     return {cy, g, charge, chargeMat, valves, sparkTip, pist, rod};
   });
 
-  // 4 Overhead Camshafts + 350-bar Fuel Rails
   const cams = [];
   for (const bank of ['L', 'R']) {
     const out = bank === 'L' ? 1 : -1;
@@ -971,14 +512,12 @@ export function buildW17() {
       }
       cams.push(camGrp);
     }
-    // 350-bar Anodized Fuel Rail per bank
     const [fx, fy] = bankXY(bank, -out * 12, E.deck + 48);
     const fRail = add(puGroup, new THREE.CylinderGeometry(7, 7, 310, 12), M.copperHV);
     fRail.rotation.x = Math.PI / 2;
     fRail.position.set(fx, fy - E.crankY, 0);
   }
 
-  // Sculpted Carbon Intake Airbox Plenum (glass-cutaway in CORE mode to expose all 6 trumpets!)
   const plenumGeo = loftCurve(
     [
       {z: 165, eval: ovalRing(0, 245, 340, 88, 0.72, 0.72)},
@@ -992,7 +531,7 @@ export function buildW17() {
   plenum.renderOrder = 4;
   const plenumStripe = add(puGroup, tubeFromPts([[0, 344, 155], [0, 357, 0], [0, 337, -165]], 9, 12, 8), M.petronas);
 
-  // ============================================================ 8. 350 kW MGU-K, SPIRAL TURBOCHARGER, WASTEGATES & EXHAUST
+  // 350 kW MGU-K
   const mgukPosLocal = [E.mgukPos[0], E.mgukPos[1] - E.crankY, E.mgukPos[2] - E.centerZ];
   const mgukGroup = new THREE.Group();
   mgukGroup.position.set(...mgukPosLocal);
@@ -1000,11 +539,8 @@ export function buildW17() {
 
   const mgukHousing = add(mgukGroup, new THREE.CylinderGeometry(58, 58, 195, 24, 1, true, 0, Math.PI * 1.45), M.alu);
   mgukHousing.rotation.x = Math.PI / 2;
-  // Copper Stator Windings inside MGU-K housing
-  const statorRing = add(mgukGroup, new THREE.TorusGeometry(45, 10, 10, 24), M.copperWire);
-  statorRing.position.z = 74;
-  const statorRingR = add(mgukGroup, new THREE.TorusGeometry(45, 10, 10, 24), M.copperWire);
-  statorRingR.position.z = -74;
+  add(mgukGroup, new THREE.TorusGeometry(45, 10, 10, 24), M.copperWire).position.z = 74;
+  add(mgukGroup, new THREE.TorusGeometry(45, 10, 10, 24), M.copperWire).position.z = -74;
   const mgukEndF = add(mgukGroup, new THREE.CylinderGeometry(58, 58, 16, 24), M.carbonDark);
   mgukEndF.rotation.x = Math.PI / 2;
   mgukEndF.position.z = 96;
@@ -1027,7 +563,7 @@ export function buildW17() {
   const mgukPinion = add(mgukRotor, gearGeo(16, 22, 17, 14, 10), M.steel);
   mgukPinion.position.z = 126;
 
-  // True Spiral-Volute Single Turbocharger + 3-into-1 Hydroformed Headers + Twin Wastegates
+  // Spiral-Volute Single Turbocharger + Twin Mechanical Wastegates + Inconel Headers
   const turboGroup = new THREE.Group();
   turboGroup.position.set(E.turboPos[0], E.turboPos[1] - E.crankY, E.turboPos[2] - E.centerZ);
   puGroup.add(turboGroup);
@@ -1044,28 +580,23 @@ export function buildW17() {
         tubeFromPts([pt, [s * 185, pt[1] + 25, pt[2] - 60], [s * 72, E.turboPos[1] - E.crankY, E.turboPos[2] - E.centerZ - 42]], 16, 18, 10),
         M.inconel,
       );
-      // Machined header flange collar at cylinder exit
       const col = add(puGroup, new THREE.CylinderGeometry(20, 20, 12, 14), M.alu);
       col.rotation.z = s * 0.8;
       col.position.set(...pt);
     });
-    // Twin Mechanical Wastegate Actuators + Bypass Pipes
     const wgPod = add(turboGroup, new THREE.CylinderGeometry(16, 16, 44, 16), M.alu);
     wgPod.position.set(s * 84, -28, -42);
     add(turboGroup, tubeFromPts([[s * 68, -22, -44], [s * 54, -18, -95], [s * 18, 0, -135]], 10, 12, 8), M.inconel);
   }
 
-  // True Spiral Snail Volutes (Turbine & Compressor)
-  const turbSpiral = add(turboGroup, buildSpiralVolute(34, 62, 16, 26, Math.PI * 1.55, 42), M.turboGlow);
-  turbSpiral.position.z = -44;
+  add(turboGroup, buildSpiralVolute(34, 62, 16, 26, Math.PI * 1.55, 42), M.turboGlow).position.z = -44;
   const turbGlass = add(turboGroup, new THREE.TorusGeometry(48, 23, 12, 20, Math.PI * 0.45), M.glass, false);
   turbGlass.position.z = -44;
   turbGlass.rotation.z = Math.PI * 1.55;
 
   const compMat = M.alu.clone();
   compMat.side = THREE.DoubleSide;
-  const compSpiral = add(turboGroup, buildSpiralVolute(36, 66, 17, 27, Math.PI * 1.55, 42), compMat);
-  compSpiral.position.z = 68;
+  add(turboGroup, buildSpiralVolute(36, 66, 17, 27, Math.PI * 1.55, 42), compMat).position.z = 68;
   const compGlass = add(turboGroup, new THREE.TorusGeometry(50, 23, 12, 20, Math.PI * 0.45), M.glass, false);
   compGlass.position.z = 68;
   compGlass.rotation.z = Math.PI * 1.55;
@@ -1087,60 +618,51 @@ export function buildW17() {
 
   const tailpipe = add(
     puGroup,
-    tubeFromPts([[0, E.turboPos[1] - E.crankY, E.turboPos[2] - E.centerZ - 64], [0, E.turboPos[1] - E.crankY + 18, -560], [0, 185, -1480]], 28, 20, 14),
+    tubeFromPts([[0, E.turboPos[1] - E.crankY, E.turboPos[2] - E.centerZ - 64], [0, E.turboPos[1] - E.crankY + 18, -560], [0, 175, -1480]], 26, 20, 14),
     M.inconel,
   );
-
   add(
     puGroup,
     tubeFromPts([[58, E.turboPos[1] - E.crankY + 28, E.turboPos[2] - E.centerZ + 72], [65, 320, -120], [0, 315, 65]], 24, 18, 12),
     M.carbonDark,
   );
 
-  // ============================================================ 9. POSE / UPDATE FUNCTION
+  // ------------------------------------------------------------ 4. POSE / UPDATE FUNCTION
   const CHARGE_COLORS = ['#3d8fe0', '#5d6670', '#ff731c', '#8b8f95'].map((c) => new THREE.Color(c));
 
   const update = (th, ops = {}) => {
     const {
-      aero = 0,
       shell = 'body',
       ersBoost = 1,
       solo = -1,
       chargeOn = true,
-      wheelSpinDeg = th * 0.08,
     } = ops;
-
-    const fwDeg = CAR.aeroAngles.frontZ + (CAR.aeroAngles.frontX - CAR.aeroAngles.frontZ) * aero;
-    const rwDeg = CAR.aeroAngles.rearZ + (CAR.aeroAngles.rearX - CAR.aeroAngles.rearZ) * aero;
-    fwFlapPivot.rotation.x = -(fwDeg - 18) * D2R;
-    rwFlapPivot.rotation.x = (36 - rwDeg) * D2R;
-
-    for (const w of wheels) {
-      w.mesh.rotation.x = -wheelSpinDeg * D2R * (w.side > 0 ? 1 : -1);
-    }
 
     const isBody = shell === 'body';
     const isXray = shell === 'xray';
+    const isNaked = shell === 'naked';
     const isCore = shell === 'core';
 
-    bodyShell.visible = isBody || isXray;
-    for (const [k, m] of Object.entries(shellMats)) {
-      if (k === 'nose') continue;
-      m.opacity = isXray ? 0.24 : 1.0;
-      m.depthWrite = !isXray;
+    // Real GLB exterior visibility, X-ray glass swap, and surgical engine-bay cutaway!
+    glbGroup.visible = !isCore;
+    cutUniform.value = isNaked ? 1.0 : 0.0;
+    for (const item of glbMeshes) {
+      if (item.xrayMat) {
+        item.mesh.material = isXray ? item.xrayMat : item.origMat;
+      }
+      // Hide driver helmet/number 63 in NAKED so seat/firewall & engine bay read super cleanly
+      if (item.matName === 'mercedes_colordriver.005') {
+        item.mesh.visible = isBody || isXray;
+      }
     }
-    shellMats.nose.opacity = isXray ? 0.45 : 1.0;
-    shellMats.nose.depthWrite = !isXray;
 
-    pkgGroup.visible = !isCore;
-    floorGroup.visible = !isCore;
-    aeroGroup.visible = !isCore;
-    suspGroup.visible = !isCore;
-    chassisGroup.visible = !isCore;
+    // Internal packaging + V6 Power Unit: hidden in BODY (pure exterior car), revealed in X-RAY/NAKED, zoomed in CORE
+    pkgGroup.visible = isXray || isNaked;
+    puGroup.visible = !isBody;
     tailpipe.visible = !isCore;
-
     plenum.visible = !isCore;
     plenumStripe.visible = !isCore;
+
     for (const m of Object.values(coreCoverMats)) {
       m.opacity = isCore ? 0.14 : 1.0;
       m.depthWrite = !isCore;

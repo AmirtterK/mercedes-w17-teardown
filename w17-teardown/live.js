@@ -1,14 +1,12 @@
-// Interactive live page for the Mercedes-AMG F1 W17 Teardown:
-// Real-time orbit, zoom, 4-stage teardown (BODY -> X-RAY -> NAKED -> CORE), 5 camera views,
-// Z-Mode / X-Mode active aero, ERS 350 kW boost toggle, V6 firing-order tracking, and auto-tour.
+// Interactive responsive website runtime for Mercedes-AMG F1 W17 Teardown.
+// Natural 3D orbit (1-finger touch / mouse drag), 2-finger pinch zoom & scroll wheel zoom,
+// crisp non-drifting manual views, responsive mobile + desktop layout, and Auto Tour.
 import {warmComposer} from 'teardown-kit/warm.js';
 import {CAMS, createConsole, RPM_MAX, SHELLS, SYSTEMS} from './console.js';
 import {aeroAt, camAt, camName, DURATION, makeConsoleFrame, makeCursor, rpmAt, SCRIPT, shellAt, trackAt, VIEW_FN} from './film.js';
 import {ORDER} from './kin.js';
 import {createW17Stage} from './stage.js';
 
-const W = 1600;
-const H = 900;
 const IDLE = 25;
 const D2R = Math.PI / 180;
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -22,34 +20,23 @@ const wrap = (d) => ((((d + 180) % 360) + 360) % 360) - 180;
 const PLAYS = [1 / 600, 1 / 400, 1 / 240, 1 / 120, 1 / 60, 1 / 30];
 const playText = (p) => `1 / ${Math.round(1 / p)} SPEED`;
 
-const CSS = (top) => `
-html,body{background:#eaecf0;overflow:hidden}
-#app{position:absolute!important;inset:auto!important;left:0;top:0;width:${W}px;height:${H}px;transform-origin:0 0}
-#gl{touch-action:none;cursor:grab}
+const CSS = `
+html,body{margin:0;width:100%;height:100%;background:#eaecf0;overflow:hidden;overscroll-behavior:none}
+#app{position:fixed;inset:0;width:100%;height:100%}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
 #gl.drag{cursor:grabbing}
-.tb{pointer-events:auto;cursor:pointer}
-.tb:hover{filter:brightness(.95)}
-.hit{position:absolute;pointer-events:auto;cursor:pointer}
-.hit.ew{cursor:ew-resize}
-.tourchip{position:absolute;left:800px;top:60px;transform:translateX(-50%);display:flex;align-items:center;gap:7px;height:22px;padding:0 12px;border:1px solid #dfe2e6;background:rgba(255,255,255,.95);color:#15181c;font:600 8.8px Inter,sans-serif;letter-spacing:1.3px;white-space:nowrap;cursor:pointer;pointer-events:auto}
-.tourchip i{display:block;width:6px;height:6px;border-radius:50%;background:#009b8f}
-.tourchip.on i{animation:blink 1.2s steps(2) infinite}
-@keyframes blink{50%{opacity:.15}}
-.turn{position:fixed;left:0;right:0;bottom:18px;text-align:center;font:600 12px/1.4 'JetBrains Mono',monospace;letter-spacing:1px;color:#767c85;text-transform:uppercase;display:none}
-@media (orientation:portrait) and (max-width:820px){.turn{display:block}}
 `;
 
-export function runLive() {
-  const top = Number(document.body.dataset.top || 0);
+export async function runLive() {
   const style = document.createElement('style');
-  style.textContent = CSS(top);
+  style.textContent = CSS;
   document.head.appendChild(style);
   const app = document.getElementById('app');
   const canvas = document.createElement('canvas');
   canvas.id = 'gl';
   app.appendChild(canvas);
 
-  const st = createW17Stage({canvas});
+  const st = await createW17Stage({canvas});
   const ui = createConsole(app);
   const tourCursor = makeCursor(ui);
   const frameConsole = makeConsoleFrame(ui, st);
@@ -61,32 +48,18 @@ export function runLive() {
   ];
   const light = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 700;
   let tier = light ? 2 : 0;
-  let scale = 1;
+
   const fit = () => {
-    const h = innerHeight - top;
-    scale = Math.min(innerWidth / W, h / H);
-    app.style.transform = `translate(${(innerWidth - W * scale) / 2}px, ${top + (h - H * scale) / 2}px) scale(${scale})`;
-    st.resize(W, H, clamp((devicePixelRatio || 1) * scale, 0.75, TIERS[tier].pr));
+    const w = Math.max(320, innerWidth);
+    const h = Math.max(320, innerHeight);
+    st.resize(w, h, clamp(devicePixelRatio || 1, 1, TIERS[tier].pr));
   };
   const applyTier = () => {
-    const {pr, ...q} = TIERS[tier];
-    st.setQuality(q);
+    st.setQuality(TIERS[tier]);
     fit();
   };
   applyTier();
   addEventListener('resize', fit);
-  const toStage = (cx, cy) => {
-    const r = app.getBoundingClientRect();
-    return [(cx - r.left) / scale, (cy - r.top) / scale];
-  };
-
-  const tourChip = document.createElement('div');
-  tourChip.className = 'tourchip';
-  ui.root.appendChild(tourChip);
-  const note = document.createElement('div');
-  note.className = 'turn';
-  note.textContent = 'Rotate landscape for the full telemetry console';
-  document.body.appendChild(note);
 
   let T = 0;
   let th = 18;
@@ -105,8 +78,12 @@ export function runLive() {
   const cam = {...VIEW_FN.hero(0)};
   let ring = {t: -9, x: 0, y: 0};
   let hidden = false;
+
   const pulse = (x, y) => (ring = {t: T, x, y});
-  const pulseBtn = (k) => ui.spots[k] && pulse(...ui.spots[k]);
+  const pulseBtn = (k) => {
+    const pt = ui.spotOf(k);
+    if (pt[0] > 0) pulse(pt[0], pt[1]);
+  };
 
   const AP = {on: true, t0: 0, loop: 0};
   let lastInput = 0;
@@ -120,6 +97,7 @@ export function runLive() {
     Object.assign(sys, {xmode: 0, ers: 1, callouts: 1, charts: 1});
     Object.assign(off, {az: 0, el: 0, k: 1});
   };
+
   const takeOver = () => {
     lastInput = T;
     if (!AP.on) return;
@@ -128,25 +106,40 @@ export function runLive() {
     view = camName(cyc);
     shell = shellAt(cyc);
     sys.xmode = aeroAt(cyc) > 0.5 ? 1 : 0;
-    viewAt = T - (cyc - SCRIPT.filter((e) => e.cam && e.t <= cyc).pop().t);
+    // Capture current camera pose offset smoothly so there is zero jump on takeover!
+    const base = VIEW_FN[view](0);
+    off.az = wrap(cam.az - base.az);
+    off.el = cam.el - base.el;
+    off.k = clamp(cam.d / Math.max(0.1, base.d), 0.35, 2.3);
+    viewAt = T;
   };
-  tourChip.addEventListener('pointerdown', (e) => {
+
+  ui.tourChip.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
     lastInput = T;
     if (AP.on) takeOver();
     else startTour();
   });
-  addEventListener('pointerdown', (e) => {
-    if (e.target !== tourChip) takeOver();
-  });
 
-  const setView = (v) => {
+  // ------------------------------------------------------------ intuitive View & Teardown switching
+  const setView = (v, keepShell = false) => {
     view = v;
     viewAt = T;
     Object.assign(off, {az: 0, el: 0, k: 1});
-    if (v === 'core' || v === 'turbo') shell = 'core';
-    else if (v === 'pu' && shell === 'body') shell = 'xray';
+    if (!keepShell) {
+      if (v === 'core' || v === 'turbo') shell = 'core';
+      else if (v === 'pu' && shell === 'body') shell = 'xray';
+      else if ((v === 'hero' || v === 'aero') && shell === 'core') shell = 'body';
+    }
   };
+
+  const setShell = (k) => {
+    shell = k;
+    if (k === 'body' && (view === 'core' || view === 'turbo' || view === 'pu')) setView('hero', true);
+    else if ((k === 'xray' || k === 'naked') && (view === 'core' || view === 'turbo' || view === 'hero')) setView('pu', true);
+    else if (k === 'core' && view !== 'core' && view !== 'turbo') setView('core', true);
+  };
+
   for (const k of CAMS) {
     ui.btn[k].addEventListener('click', () => {
       takeOver();
@@ -158,10 +151,11 @@ export function runLive() {
     ui.btn[k].addEventListener('click', () => {
       takeOver();
       pulseBtn(k);
-      shell = k;
-      if (k === 'core' && view === 'hero') setView('core');
-      else if (k === 'body' && (view === 'core' || view === 'turbo')) setView('hero');
-      else if ((k === 'xray' || k === 'naked') && view === 'hero') setView('pu');
+      setShell(k);
+    });
+    ui.layerBtns[k].addEventListener('click', () => {
+      takeOver();
+      setShell(k);
     });
   }
   for (const k of SYSTEMS) {
@@ -171,6 +165,7 @@ export function runLive() {
       sys[k] = sys[k] ? 0 : 1;
     });
   }
+
   ui.btn.pause.addEventListener('click', () => {
     takeOver();
     pulseBtn('pause');
@@ -184,92 +179,118 @@ export function runLive() {
       th += d;
     });
   }
-  ORDER.forEach((c, i) => {
-    const [x, y] = ui.foSpot(i);
-    const d = document.createElement('div');
-    d.className = 'hit';
-    Object.assign(d.style, {left: `${x - 14}px`, top: `${y - 14}px`, width: '28px', height: '28px', borderRadius: '50%'});
-    d.addEventListener('click', () => {
+
+  ORDER.forEach((c) => {
+    ui.foBtns[c].addEventListener('click', () => {
       takeOver();
-      pulse(x, y);
+      const pt = ui.foSpotOf(ORDER.indexOf(c));
+      if (pt[0] > 0) pulse(pt[0], pt[1]);
       cyl = c;
     });
-    ui.root.appendChild(d);
   });
 
-  const slider = (knobAt, apply) => {
-    const [x0, y] = knobAt(0);
-    const [x1] = knobAt(1);
-    const d = document.createElement('div');
-    d.className = 'hit ew';
-    Object.assign(d.style, {left: `${x0 - 8}px`, top: `${y - 11}px`, width: `${x1 - x0 + 16}px`, height: '22px'});
-    const move = (e) => {
-      const [x] = toStage(e.clientX, e.clientY);
-      apply(clamp((x - x0) / (x1 - x0), 0, 1));
-      lastInput = T;
-    };
-    d.addEventListener('pointerdown', (e) => {
-      takeOver();
-      d.setPointerCapture(e.pointerId);
-      const up = () => {
-        removeEventListener('pointermove', move);
-        removeEventListener('pointerup', up);
-      };
-      addEventListener('pointermove', move);
-      addEventListener('pointerup', up);
-      move(e);
-    });
-    ui.root.appendChild(d);
-  };
-  slider(ui.speedKnob, (k) => (rpmTarget = clamp(3000 + k * (RPM_MAX - 3000), 3000, RPM_MAX)));
-  slider(ui.playKnob, (k) => (playI = Math.round(k * (PLAYS.length - 1))));
+  ui.rpmInput.addEventListener('input', () => {
+    takeOver();
+    rpmTarget = clamp(Number(ui.rpmInput.value), 3000, RPM_MAX);
+  });
+  ui.playInput.addEventListener('input', () => {
+    takeOver();
+    playI = clamp(Math.round(Number(ui.playInput.value)), 0, PLAYS.length - 1);
+  });
 
   addEventListener('keydown', (e) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     const key = e.key.toLowerCase();
     const v = {1: 'hero', 2: 'aero', 3: 'pu', 4: 'turbo', 5: 'core'}[key];
-    takeOver();
-    if (v) setView(v);
-    else if (key === ' ') paused = !paused;
-    else if (key === 'h') hidden = !hidden;
-    else if (key === 'x') sys.xmode = sys.xmode ? 0 : 1;
-    else if (key === 'arrowleft') {
+    if (v) {
+      takeOver();
+      setView(v);
+    } else if (key === ' ') {
+      takeOver();
+      paused = !paused;
+    } else if (key === 'h') {
+      hidden = !hidden;
+    } else if (key === 'x') {
+      takeOver();
+      sys.xmode = sys.xmode ? 0 : 1;
+    } else if (key === 'arrowleft') {
+      takeOver();
       paused = true;
       th -= 15;
     } else if (key === 'arrowright') {
+      takeOver();
       paused = true;
       th += 15;
-    } else if (key === 'arrowup') rpmTarget = clamp(rpmTarget + 500, 3000, RPM_MAX);
-    else if (key === 'arrowdown') rpmTarget = clamp(rpmTarget - 500, 3000, RPM_MAX);
-    else return;
+    } else if (key === 'arrowup') {
+      takeOver();
+      rpmTarget = clamp(rpmTarget + 500, 3000, RPM_MAX);
+    } else if (key === 'arrowdown') {
+      takeOver();
+      rpmTarget = clamp(rpmTarget - 500, 3000, RPM_MAX);
+    } else return;
     e.preventDefault();
   });
 
-  let drag = null;
+  // ------------------------------------------------------------ Natural Orbit + 2-Finger Pinch Zoom
+  const pointers = new Map();
+  let lastPinchDist = null;
+  let dragging = false;
+
   canvas.addEventListener('pointerdown', (e) => {
-    drag = {x: e.clientX, y: e.clientY};
+    takeOver();
+    pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
     canvas.setPointerCapture(e.pointerId);
-    canvas.classList.add('drag');
+    if (pointers.size === 1) {
+      dragging = true;
+      canvas.classList.add('drag');
+      lastPinchDist = null;
+    } else if (pointers.size === 2) {
+      dragging = false;
+      const [p1, p2] = [...pointers.values()];
+      lastPinchDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    }
   });
+
   canvas.addEventListener('pointermove', (e) => {
-    if (!drag) return;
-    off.az += ((e.clientX - drag.x) / scale) * 0.3;
-    off.el = clamp(off.el + ((e.clientY - drag.y) / scale) * 0.2, -12, 65);
-    drag = {x: e.clientX, y: e.clientY};
-    lastInput = T;
+    if (!pointers.has(e.pointerId)) return;
+    const prev = pointers.get(e.pointerId);
+    const dx = e.clientX - prev.x;
+    const dy = e.clientY - prev.y;
+    pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+
+    if (pointers.size === 1 && dragging) {
+      // Natural OrbitControls direction: drag right rotates car right (camera azimuth decreases), drag down lifts camera
+      off.az -= dx * 0.34;
+      off.el = clamp(off.el + dy * 0.24, -14, 68);
+      lastInput = T;
+    } else if (pointers.size === 2) {
+      const [p1, p2] = [...pointers.values()];
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      if (lastPinchDist && dist > 10) {
+        off.k = clamp(off.k * (lastPinchDist / dist), 0.32, 2.3);
+        lastInput = T;
+      }
+      lastPinchDist = dist;
+    }
   });
-  const endDrag = () => {
-    drag = null;
-    canvas.classList.remove('drag');
+
+  const endPtr = (e) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) lastPinchDist = null;
+    if (pointers.size === 0) {
+      dragging = false;
+      canvas.classList.remove('drag');
+    }
   };
-  canvas.addEventListener('pointerup', endDrag);
-  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('pointerup', endPtr);
+  canvas.addEventListener('pointercancel', endPtr);
+
   canvas.addEventListener(
     'wheel',
     (e) => {
       e.preventDefault();
       takeOver();
-      off.k = clamp(off.k * Math.exp(e.deltaY * 0.0012), 0.35, 2.4);
+      off.k = clamp(off.k * Math.exp(e.deltaY * 0.0012), 0.32, 2.3);
     },
     {passive: false},
   );
@@ -304,6 +325,8 @@ export function runLive() {
     let tgt;
     let cursor;
     let since;
+    const isMob = innerWidth <= 860;
+
     if (AP.on) {
       const c = T - AP.t0;
       const loop = Math.floor(c / DURATION);
@@ -327,22 +350,31 @@ export function runLive() {
     } else {
       if (T - lastInput > IDLE) startTour();
       since = T - viewAt;
-      tgt = VIEW_FN[view](since);
+      // Freeze u=0 in manual mode so camera NEVER drifts away while inspecting/orbiting!
+      tgt = {...VIEW_FN[view](0)};
       tgt.az += off.az;
-      tgt.el = clamp(tgt.el + off.el, -8, 82);
+      tgt.el = clamp(tgt.el + off.el, 4, 80);
       tgt.d *= off.k;
       aeroVal += ((sys.xmode ? 1 : 0) - aeroVal) * (1 - Math.exp(-dt / 0.25));
       const rk = Math.max(0, 1 - (T - ring.t) / 0.55);
       cursor = {x: -99, y: -99, press: false, ring: rk, ringX: ring.x, ringY: ring.y};
     }
 
-    rpm += (rpmTarget - rpm) * (1 - Math.exp(-dt / 0.35));
+    // Mobile portrait framing compensation: pull back slightly and lift above bottom dock
+    if (isMob) {
+      tgt.d *= innerWidth < innerHeight ? 1.24 : 1.05;
+      tgt.sy = (tgt.sy ?? 0) + 52;
+    }
+
+    rpm += (rpmTarget - rpm) * (1 - Math.exp(-dt / 0.3));
     if (!paused) {
       th += (rpm / 60) * 360 * dt * PLAYS[playI];
       wheelDeg += 380 * dt * (rpm / 9000);
     }
 
-    const k = 1 - Math.exp(-dt / (AP.on ? 0.18 : 0.42));
+    // Snappy tracking while dragging, smooth glide on view transitions
+    const tau = dragging ? 0.06 : AP.on ? 0.18 : 0.22;
+    const k = 1 - Math.exp(-dt / tau);
     cam.az += wrap(tgt.az - cam.az) * k;
     for (const key of ['tx', 'ty', 'tz', 'el', 'd', 'sx', 'sy']) cam[key] += (tgt[key] - cam[key]) * k;
 
@@ -372,12 +404,13 @@ export function runLive() {
         paused,
         playText: playText(PLAYS[playI]),
         playK: playI / (PLAYS.length - 1),
+        playI,
       },
     });
 
-    if (tourChip.classList.contains('on') !== AP.on || !tourChip.firstChild) {
-      tourChip.classList.toggle('on', AP.on);
-      tourChip.innerHTML = AP.on ? '<i></i>AUTO TOUR · CLICK TO TAKE OVER' : '▶ RESUME TOUR';
+    if (ui.tourChip.classList.contains('on') !== AP.on || !ui.tourChip.firstChild) {
+      ui.tourChip.classList.toggle('on', AP.on);
+      ui.tourChip.innerHTML = AP.on ? '<i></i>AUTO TOUR · CLICK TO TAKE OVER' : '▶ RESUME TOUR';
     }
     if (!window.SIM_SHOWN) {
       window.SIM_SHOWN = true;
