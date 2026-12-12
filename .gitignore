@@ -1,0 +1,8 @@
+# Exclude the 3 provided large 3D model archives / GLB files
+2026_mercedes_w17.glb
+2026_mercedes_w17.zip
+2026-mercedes-w17.zip
+*.glb
+*.zip
+__pycache__/
+*.pyc
