@@ -129,12 +129,12 @@ export function makeCursor(ui) {
       EV.push({t: e.t, spot: ui.speedKnob(e.rpm[0] / RPM_MAX), to: ui.speedKnob(e.rpm[1] / RPM_MAX), drag: e.rpm[2]});
     } else if (e.track) {
       EV.push({t: e.t, spot: ui.foSpot(ORDER.indexOf(e.track)), drag: 0});
-    } else if (e.shell && ui.spots[e.shell]) {
-      EV.push({t: e.t, spot: ui.spots[e.shell], drag: 0});
-    } else if (e.xmode !== undefined && ui.spots.xmode) {
-      EV.push({t: e.t, spot: ui.spots.xmode, drag: 0});
-    } else if (e.cam && ui.spots[e.cam]) {
-      EV.push({t: e.t, spot: ui.spots[e.cam], drag: 0});
+    } else if (e.shell && ui.shellSpot) {
+      EV.push({t: e.t, spot: ui.shellSpot(e.shell), drag: 0});
+    } else if (e.xmode !== undefined && ui.sysSpot) {
+      EV.push({t: e.t, spot: ui.sysSpot('xmode'), drag: 0});
+    } else if (e.cam && ui.camSpot) {
+      EV.push({t: e.t, spot: ui.camSpot(e.cam), drag: 0});
     }
   }
   const WP = [[0, 960, 620]];

@@ -7,7 +7,7 @@ import {aeroAt, camAt, camName, DURATION, makeConsoleFrame, makeCursor, rpmAt, S
 import {ORDER} from './kin.js';
 import {createW17Stage} from './stage.js';
 
-const IDLE = 25;
+const IDLE = 45;
 const D2R = Math.PI / 180;
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const smoother = (x) => {
@@ -80,8 +80,8 @@ export async function runLive() {
   let hidden = false;
 
   const pulse = (x, y) => (ring = {t: T, x, y});
-  const pulseBtn = (k) => {
-    const pt = ui.spotOf(k);
+  const pulseBtn = (kind, k) => {
+    const pt = kind === 'cam' ? ui.camSpot(k) : kind === 'shell' ? ui.shellSpot(k) : kind === 'sys' ? ui.sysSpot(k) : ui.spotOf(k);
     if (pt[0] > 0) pulse(pt[0], pt[1]);
   };
 
@@ -121,36 +121,40 @@ export async function runLive() {
     else startTour();
   });
 
-  // ------------------------------------------------------------ intuitive View & Teardown switching
+  // ------------------------------------------------------------ predictable View & Teardown switching
+  // VIEW only moves the camera. A close-up may raise the teardown layer just enough
+  // to see inside, but it never lowers it, and a layer change never yanks the camera.
   const setView = (v, keepShell = false) => {
     view = v;
     viewAt = T;
     Object.assign(off, {az: 0, el: 0, k: 1});
-    if (!keepShell) {
-      if (v === 'core' || v === 'turbo') shell = 'core';
-      else if (v === 'pu' && shell === 'body') shell = 'xray';
-      else if ((v === 'hero' || v === 'aero') && shell === 'core') shell = 'body';
-    }
+    if (keepShell) return;
+    if ((v === 'core' || v === 'turbo') && shell === 'body') shell = 'core';
+    else if (v === 'pu' && shell === 'body') shell = 'xray';
+    // The isolated combustion core floating in a wide exterior shot reads as a bug,
+    // so HERO / AERO always restore the bodywork (x-ray and naked keep their layers).
+    else if ((v === 'hero' || v === 'aero') && shell === 'core') shell = 'body';
   };
 
   const setShell = (k) => {
     shell = k;
+    // A body shell cannot be inspected from inside the engine bay: return to the
+    // exterior hero shot. Other layer changes keep the current camera untouched.
     if (k === 'body' && (view === 'core' || view === 'turbo' || view === 'pu')) setView('hero', true);
-    else if ((k === 'xray' || k === 'naked') && (view === 'core' || view === 'turbo' || view === 'hero')) setView('pu', true);
-    else if (k === 'core' && view !== 'core' && view !== 'turbo') setView('core', true);
+    else if (k === 'core' && view !== 'core' && view !== 'turbo' && view !== 'pu') setView('core', true);
   };
 
   for (const k of CAMS) {
-    ui.btn[k].addEventListener('click', () => {
+    ui.camBtns[k].addEventListener('click', () => {
       takeOver();
-      pulseBtn(k);
+      pulseBtn('cam', k);
       setView(k);
     });
   }
   for (const k of SHELLS) {
-    ui.btn[k].addEventListener('click', () => {
+    ui.shellBtns[k].addEventListener('click', () => {
       takeOver();
-      pulseBtn(k);
+      pulseBtn('shell', k);
       setShell(k);
     });
     ui.layerBtns[k].addEventListener('click', () => {
@@ -159,22 +163,22 @@ export async function runLive() {
     });
   }
   for (const k of SYSTEMS) {
-    ui.btn[k].addEventListener('click', () => {
+    ui.sysBtns[k].addEventListener('click', () => {
       takeOver();
-      pulseBtn(k);
+      pulseBtn('sys', k);
       sys[k] = sys[k] ? 0 : 1;
     });
   }
 
-  ui.btn.pause.addEventListener('click', () => {
+  ui.actBtns.pause.addEventListener('click', () => {
     takeOver();
-    pulseBtn('pause');
+    pulseBtn('act', 'pause');
     paused = !paused;
   });
   for (const [k, d] of [['back', -15], ['fwd', 15]]) {
-    ui.btn[k].addEventListener('click', () => {
+    ui.actBtns[k].addEventListener('click', () => {
       takeOver();
-      pulseBtn(k);
+      pulseBtn('act', k);
       paused = true;
       th += d;
     });
@@ -213,6 +217,10 @@ export async function runLive() {
     } else if (key === 'x') {
       takeOver();
       sys.xmode = sys.xmode ? 0 : 1;
+    } else if (key === 'r') {
+      takeOver();
+      viewAt = T;
+      Object.assign(off, {az: 0, el: 0, k: 1});
     } else if (key === 'arrowleft') {
       takeOver();
       paused = true;
@@ -231,23 +239,32 @@ export async function runLive() {
     e.preventDefault();
   });
 
-  // ------------------------------------------------------------ Natural Orbit + 2-Finger Pinch Zoom
+  // ------------------------------------------------------------ Natural orbit + pinch zoom
+  // Drag the car itself: swipe right and its nose swings right, swipe down and its
+  // roof tips toward you. Two fingers pinch to zoom, and lifting one finger drops
+  // straight back into a one-finger orbit instead of freezing.
   const pointers = new Map();
   let lastPinchDist = null;
   let dragging = false;
 
+  const pinchDist = () => {
+    const p = [...pointers.values()];
+    return p.length >= 2 ? Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y) : 0;
+  };
+
   canvas.addEventListener('pointerdown', (e) => {
     takeOver();
     pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
-    canvas.setPointerCapture(e.pointerId);
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {}
     if (pointers.size === 1) {
       dragging = true;
       canvas.classList.add('drag');
       lastPinchDist = null;
     } else if (pointers.size === 2) {
       dragging = false;
-      const [p1, p2] = [...pointers.values()];
-      lastPinchDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      lastPinchDist = pinchDist();
     }
   });
 
@@ -259,15 +276,13 @@ export async function runLive() {
     pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
 
     if (pointers.size === 1 && dragging) {
-      // Natural OrbitControls direction: drag right rotates car right (camera azimuth decreases), drag down lifts camera
-      off.az -= dx * 0.34;
-      off.el = clamp(off.el + dy * 0.24, -14, 68);
+      off.az -= dx * 0.32;
+      off.el = clamp(off.el + dy * 0.22, -16, 70);
       lastInput = T;
     } else if (pointers.size === 2) {
-      const [p1, p2] = [...pointers.values()];
-      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-      if (lastPinchDist && dist > 10) {
-        off.k = clamp(off.k * (lastPinchDist / dist), 0.32, 2.3);
+      const dist = pinchDist();
+      if (lastPinchDist > 8 && dist > 8) {
+        off.k = clamp(off.k * (lastPinchDist / dist), 0.3, 2.4);
         lastInput = T;
       }
       lastPinchDist = dist;
@@ -275,11 +290,18 @@ export async function runLive() {
   });
 
   const endPtr = (e) => {
+    if (!pointers.has(e.pointerId)) return;
     pointers.delete(e.pointerId);
-    if (pointers.size < 2) lastPinchDist = null;
-    if (pointers.size === 0) {
+    if (pointers.size === 1) {
+      // One finger stayed down after a pinch: hand orbit back to it cleanly.
+      dragging = true;
+      lastPinchDist = null;
+    } else if (pointers.size === 0) {
       dragging = false;
+      lastPinchDist = null;
       canvas.classList.remove('drag');
+    } else {
+      lastPinchDist = pinchDist();
     }
   };
   canvas.addEventListener('pointerup', endPtr);
@@ -290,7 +312,8 @@ export async function runLive() {
     (e) => {
       e.preventDefault();
       takeOver();
-      off.k = clamp(off.k * Math.exp(e.deltaY * 0.0012), 0.32, 2.3);
+      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * innerHeight : e.deltaY;
+      off.k = clamp(off.k * Math.exp(dy * 0.00115), 0.3, 2.4);
     },
     {passive: false},
   );
@@ -360,10 +383,23 @@ export async function runLive() {
       cursor = {x: -99, y: -99, press: false, ring: rk, ringX: ring.x, ringY: ring.y};
     }
 
-    // Mobile portrait framing compensation: pull back slightly and lift above bottom dock
+    // Phone framing: pull back on a narrow portrait viewport so the car is never
+    // cropped, then lift it into the gap between the header card and the bottom dock.
     if (isMob) {
-      tgt.d *= innerWidth < innerHeight ? 1.24 : 1.05;
-      tgt.sy = (tgt.sy ?? 0) + 52;
+      if (innerHeight > innerWidth) {
+        const aspect = innerWidth / Math.max(1, innerHeight);
+        let fit = clamp(0.68 / aspect, 1, 1.55);
+        const extra = view === 'aero' || view === 'pu' ? 1.22 : 1;
+        const closeFit = shell === 'core' ? Math.min(fit * 1.35, 2.1) : Math.min(fit * 1.7, 2.6);
+        // Square-ish tablets sit between phone and desktop framing; nudge back so the
+        // front wing never touches the edge, while keeping phones at their tight fit.
+        if (aspect > 0.62 && aspect < 0.95) fit = Math.max(fit, 1.12);
+        tgt.d *= view === 'turbo' || view === 'core' ? closeFit : fit * extra;
+        tgt.sy = (tgt.sy ?? 0) - Math.round(innerHeight * 0.055);
+      } else {
+        tgt.d *= 1.06;
+        tgt.sy = (tgt.sy ?? 0) + 8;
+      }
     }
 
     rpm += (rpmTarget - rpm) * (1 - Math.exp(-dt / 0.3));
