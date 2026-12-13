@@ -169,18 +169,25 @@ export function makeConsoleFrame(ui, st) {
         callouts.push(
           {name: 'W17 Carbon Tub', sub: '3,400 MM WHEELBASE · 772 KG', at: P(160, 560, 460), label: [370, 175], w: 145, o: vis},
           {name: 'Active Wings', sub: aero > 0.5 ? 'X-MODE · LOW DRAG' : 'Z-MODE · HIGH DF', at: P(360, 880, -2360), label: [985, 185], w: 130, o: vis},
+          {name: 'Pirelli P Zero · 18"', sub: '280 MM FRONT · CARBON BRAKES', at: P(-810, 350, 1610), label: [345, 405], w: 165, o: vis},
+          {name: 'Pushrod Suspension', sub: 'INBOARD DAMPERS · TORSION BARS', at: P(810, 330, -1550), label: [995, 650], w: 160, o: vis},
         );
       } else if (cam === 'aero') {
         callouts.push(
           {name: '18" OZ · Pirelli P Zero', sub: '280 MM FRONT · PUSHROD SUSP', at: P(-810, 350, 1610), label: [345, 235], w: 145, o: vis},
           {name: 'Single-Flap Active Wing', sub: 'X-MODE 7° / Z-MODE 28° · 1,900 MM', at: P(360, 155, 2380), label: [945, 215], w: 155, o: vis},
+          {name: 'Carbon Floor & Diffuser', sub: 'GROUND EFFECT · 2026 REGS', at: P(-420, 115, -900), label: [350, 625], w: 155, o: vis},
         );
       }
     } else if (shell === 'xray' || shell === 'naked') {
+      // Ordered so the three most important PU parts lead on phones.
       callouts.push(
-        {name: 'Radiator Core & ES', sub: 'SIDEPOD COOLING · 4 MJ LI-ION', at: P(310, 260, -345), label: [995, 585], w: 155, o: vis},
-        {name: '350 kW MGU-K', sub: '50:50 HYBRID · 60,000 RPM', at: P(E.mgukPos[0], E.mgukPos[1], E.mgukPos[2]), label: [345, 570], w: 145, o: vis},
         {name: 'Single Turbo & Wastegates', sub: 'NO MGU-H · 150,000 RPM', at: P(0, E.turboPos[1], E.turboPos[2]), label: [985, 175], w: 155, o: vis},
+        {name: '350 kW MGU-K', sub: '50:50 HYBRID · 60,000 RPM', at: P(E.mgukPos[0], E.mgukPos[1], E.mgukPos[2]), label: [345, 570], w: 145, o: vis},
+        {name: 'Charge-Air Intercooler', sub: 'ABOVE PLENUM · 3.6 BAR', at: P(0, 385, -545), label: [995, 385], w: 160, o: vis},
+        {name: 'Sidepod Radiators', sub: 'TWIN ANGLED FINS · M17 COOLING', at: P(310, 260, -345), label: [995, 585], w: 160, o: vis},
+        {name: 'Kevlar Fuel Cell', sub: 'RACE-LEGAL BLADDER · 100 KG', at: P(0, 300, -320), label: [350, 390], w: 150, o: vis},
+        {name: 'Carbon Plenum', sub: '3.6 BAR BOOST · M17 V6', at: P(0, 470, -760), label: [350, 190], w: 145, o: vis},
       );
     } else if (shell === 'core') {
       if (cam === 'turbo') {
@@ -188,6 +195,7 @@ export function makeConsoleFrame(ui, st) {
           {name: 'Compressor Impeller', sub: '3.6 BAR BOOST · INTERCOOLED', at: P(0, E.turboPos[1], E.turboPos[2] + 68), label: [350, 195], w: 155, o: vis},
           {name: 'Exhaust Turbine & Wastegates', sub: 'INCONEL 3-INTO-1 · NO MGU-H', at: P(0, E.turboPos[1], E.turboPos[2] - 44), label: [1005, 210], w: 165, o: vis},
           {name: '350 kW MGU-K', sub: '4:1 GEARED TO CRANK', at: P(E.mgukPos[0], E.mgukPos[1], E.mgukPos[2]), label: [350, 590], w: 145, o: vis},
+          {name: 'Twin Wastegate Actuators', sub: 'ELECTRONIC · NO MGU-H', at: P(-96, E.turboPos[1] + 30, E.turboPos[2] + 40), label: [1005, 560], w: 160, o: vis},
         );
       } else {
         const cy = CYL[cyl - 1];
@@ -195,6 +203,8 @@ export function makeConsoleFrame(ui, st) {
           {name: `M17 90° V6 · CYL ${cyl}`, sub: '80 MM BORE × 53 MM STROKE', at: P(cy.bank === 'L' ? 115 : -115, E.crankY + 125, cy.z), label: [1025, 165], w: 145, o: vis},
           {name: '24V Pneumatic Heads', sub: '16.0:1 CR · 350 BAR DI', at: P(0, E.crankY + 250, E.centerZ), label: [355, 180], w: 140, o: vis},
           {name: '350 kW MGU-K', sub: '4:1 CRANK DRIVE', at: P(E.mgukPos[0], E.mgukPos[1], E.mgukPos[2]), label: [355, 595], w: 140, o: vis},
+          {name: 'Intake Trumpets', sub: '24V · VARIABLE LENGTH', at: P(0, E.crankY + E.deck + 66, E.centerZ + 40), label: [350, 390], w: 145, o: vis},
+          {name: 'Titanium Conrods', sub: '3 SPLIT-PIN THROWS · 53 MM', at: P(0, E.crankY + 30, E.centerZ + 80), label: [1005, 390], w: 150, o: vis},
         );
       }
     }

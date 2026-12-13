@@ -213,7 +213,11 @@ input[type=range].w17-range{width:100%;height:20px;margin:0;accent-color:${C.tea
   .tb{height:38px;font-size:11px;letter-spacing:.2px;flex:1 1 auto;min-width:0;padding:0 5px}
   .sheet-close{flex:0 0 auto;height:38px;min-width:82px}
   .hud-bot{display:none}
-  .call,[data-callouts]{display:none}
+  /* Mobile annotations: anchored chips beside the part instead of side-rail labels. */
+  .call{box-sizing:border-box;white-space:normal;padding:3px 8px;border-radius:6px;box-shadow:0 2px 10px rgba(15,23,42,.10)}
+  .call b{font-size:10px;line-height:1.15;letter-spacing:-.05px}
+  .call span{font-size:7.5px;letter-spacing:.3px;line-height:1.2;margin-top:1px}
+  .ui.mob-open [data-callouts]{display:none}
   .sheet-scrim{display:block}
   .ui.mob-open .mob-sheet{display:flex;opacity:1;transform:none}
   .ui.mob-open .sheet-scrim{opacity:1;pointer-events:auto}
@@ -611,6 +615,8 @@ export function createConsole(app) {
   // ------------------------------------------------------------ Callouts & auto-tour cursor
   const callSvg = el(`<svg data-callouts style="position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none"></svg>`);
   const callG = el(`<div data-callouts style="position:absolute;inset:0;pointer-events:none"></div>`);
+  // Rail geometry is read once per viewport size, never per frame (avoids layout thrash).
+  let rails = {w: 0, h: 0, wide: true, gapL: 0, gapR: 0, top: 0, bottom: 0};
   const ring = el(`<div class="ring"></div>`);
   const cur = el(`<div class="cur"><svg width="24" height="24" viewBox="0 0 34 34"><path d="M4 3 L30 13.5 L17.5 17.5 L13.5 30 Z" fill="#111" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg></div>`);
   ui.append(callSvg, callG, ring, cur);
@@ -849,24 +855,73 @@ export function createConsole(app) {
         sysBtns[k].setAttribute('aria-pressed', on ? 'true' : 'false');
       }
 
-      // Callout leaders, clamped to the open centre between the two rails so an
-      // annotation never covers a telemetry card.
+      // Callout leaders. Desktop clamps them to the open centre between the two
+      // rails; phones get anchored chips with a short leader so annotations stay
+      // readable on a narrow screen.
       const vw = innerWidth || 1600;
       const vh = innerHeight || 900;
-      const wide = vw > 860;
-      const gapL = wide ? left.getBoundingClientRect().right + 14 : 20;
-      const gapR = wide ? right.getBoundingClientRect().left - 14 : vw - 20;
+      if (rails.w !== vw || rails.h !== vh) {
+        const l = left.getBoundingClientRect();
+        const r = right.getBoundingClientRect();
+        rails = {
+          w: vw,
+          h: vh,
+          // Full-width header + bottom dock (portrait phones) vs side rails.
+          wide: l.width < vw * 0.7,
+          gapL: l.right + 14,
+          gapR: r.left - 14,
+          top: l.bottom + 8,
+          bottom: r.top - 8,
+        };
+      }
+      const wide = rails.wide;
+      const cl = (v, a, b) => Math.min(b, Math.max(a, v));
       let lh = '';
       let ch = '';
-      for (const c of s.callouts) {
-        if (c.o < 0.02 || !c.at) continue;
-        const [ax, ay] = c.at;
-        // c.w is the leader length; the label box adds its own padding, so reserve extra
-        // room for the widest label before the right rail.
-        const lx = Math.max(gapL, Math.min(gapR - (c.w + 58), (c.label[0] / 1600) * vw));
-        const ly = Math.min(vh - 80, Math.max(80, (c.label[1] / 900) * vh));
-        lh += `<polyline points="${ax.toFixed(1)},${ay.toFixed(1)} ${lx.toFixed(1)},${(ly + 16).toFixed(1)} ${(lx + c.w).toFixed(1)},${(ly + 16).toFixed(1)}" fill="none" stroke="${C.sub}" stroke-width="1" opacity="${c.o.toFixed(2)}"/>`;
-        ch += `<div class="call" style="left:${lx.toFixed(1)}px;top:${(ly - 12).toFixed(1)}px;opacity:${c.o.toFixed(2)}"><b>${c.name}</b><span>${c.sub}</span></div>`;
+      if (wide) {
+        const gapL = rails.gapL;
+        const gapR = rails.gapR;
+        for (const c of s.callouts) {
+          if (c.o < 0.02 || !c.at) continue;
+          const [ax, ay] = c.at;
+          if (ax < -60 || ax > vw + 60 || ay < -60 || ay > vh + 60) continue;
+          const lx = Math.max(gapL, Math.min(gapR - (c.w + 58), (c.label[0] / 1600) * vw));
+          const ly = Math.min(vh - 80, Math.max(80, (c.label[1] / 900) * vh));
+          lh += `<polyline points="${ax.toFixed(1)},${ay.toFixed(1)} ${lx.toFixed(1)},${(ly + 16).toFixed(1)} ${(lx + c.w).toFixed(1)},${(ly + 16).toFixed(1)}" fill="none" stroke="${C.sub}" stroke-width="1" opacity="${c.o.toFixed(2)}"/>`;
+          ch += `<div class="call" style="left:${lx.toFixed(1)}px;top:${(ly - 12).toFixed(1)}px;opacity:${c.o.toFixed(2)}"><b>${c.name}</b><span>${c.sub}</span></div>`;
+        }
+      } else {
+        const top = Math.max(64, rails.top);
+        const bottom = Math.max(top + 120, Math.min(vh - 8, rails.bottom));
+        const placed = [];
+        let shown = 0;
+        for (const c of s.callouts) {
+          if (shown >= 3 || c.o < 0.02 || !c.at) continue;
+          const [ax, ay] = c.at;
+          if (ax < -20 || ax > vw + 20 || ay < top - 24 || ay > bottom + 24) continue;
+          const w = cl(Math.max(c.name.length * 6.6, c.sub.length * 4.9) + 30, 104, vw - 16);
+          const h = c.sub.length * 4.9 > w - 22 ? 40 : 34;
+          const hits = (y) => placed.some((r) => y < r.y + r.h + 6 && y + h + 6 > r.y);
+          let ly = cl(ay - h / 2, top, bottom - h);
+          for (const d of [0, h + 8, -(h + 8), 2 * (h + 8), -2 * (h + 8)]) {
+            const y = cl(ly + d, top, bottom - h);
+            if (!hits(y)) {
+              ly = y;
+              break;
+            }
+          }
+          // Push the chip toward the nearest screen edge so it sits beside the
+          // part instead of covering the model in the middle of the frame.
+          const flip = ax < vw * 0.5;
+          const lx = flip ? cl(ax - 16 - w, 8, vw - 8 - w) : cl(ax + 16, 8, vw - 8 - w);
+          placed.push({x: lx, y: ly, w, h});
+          shown++;
+          const ex = flip ? lx + w : lx;
+          const ey = ly + h / 2;
+          lh += `<circle cx="${ax.toFixed(1)}" cy="${ay.toFixed(1)}" r="2.4" fill="${C.teal}" opacity="${c.o.toFixed(2)}"/>`;
+          lh += `<polyline points="${ax.toFixed(1)},${ay.toFixed(1)} ${ex.toFixed(1)},${ey.toFixed(1)}" fill="none" stroke="${C.sub}" stroke-width="1" opacity="${c.o.toFixed(2)}"/>`;
+          ch += `<div class="call" style="width:${w.toFixed(0)}px;box-sizing:border-box;left:${lx.toFixed(1)}px;top:${ly.toFixed(1)}px;opacity:${c.o.toFixed(2)}"><b>${c.name}</b><span>${c.sub}</span></div>`;
+        }
       }
       callSvg.innerHTML = lh;
       callG.innerHTML = ch;
