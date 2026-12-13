@@ -17,7 +17,6 @@ export async function createW17Stage({canvas, look = {}}) {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: false,
-    preserveDrawingBuffer: true,
     powerPreference: 'high-performance',
   });
   renderer.toneMapping = THREE.NeutralToneMapping;
@@ -109,7 +108,7 @@ export async function createW17Stage({canvas, look = {}}) {
   sun.position.set(-2.4, 5.8, 3.2);
   sun.castShadow = true;
   Object.assign(sun.shadow.camera, {left: -3.5, right: 3.5, top: 3.5, bottom: -3.5, near: 0.5, far: 18});
-  sun.shadow.mapSize.set(lo ? 2048 : 4096, lo ? 2048 : 4096);
+  sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.radius = 12;
   sun.shadow.blurSamples = 20;
   sun.shadow.bias = -0.0004;

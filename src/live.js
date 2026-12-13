@@ -2,6 +2,7 @@
 // Natural 3D orbit (1-finger touch / mouse drag), 2-finger pinch zoom & scroll wheel zoom,
 // crisp non-drifting manual views, responsive mobile + desktop layout, and Auto Tour.
 import {warmComposer} from './warm.js';
+import {bootStatus} from './boot.js';
 import {CAMS, createConsole, RPM_MAX, SHELLS, SYSTEMS} from './console.js';
 import {aeroAt, camAt, camName, DURATION, makeConsoleFrame, makeCursor, rpmAt, SCRIPT, shellAt, trackAt, VIEW_FN} from './tour.js';
 import {ORDER} from './kin.js';
@@ -36,8 +37,11 @@ export async function runLive() {
   canvas.id = 'gl';
   app.appendChild(canvas);
 
-  const st = await createW17Stage({canvas});
+  // Build the console shell before the stage: it is pure DOM, so it can be laid
+  // out while the model is still downloading instead of costing a frame after.
   const ui = createConsole(app);
+  bootStatus('Building the stage…');
+  const st = await createW17Stage({canvas});
   const tourCursor = makeCursor(ui);
   const frameConsole = makeConsoleFrame(ui, st);
 
@@ -45,7 +49,7 @@ export async function runLive() {
   // Resolution is kept separate: phones have 3x panels, so rendering them at 1x
   // (the old `pr` values) was what made the car look soft and out of focus.
   const TIERS = [
-    {samples: 8, ao: true, shadow: 4096},
+    {samples: 8, ao: true, shadow: 2048},
     {samples: 4, ao: false, shadow: 2048},
     {samples: 2, ao: false, shadow: 1024},
   ];
@@ -477,6 +481,7 @@ export async function runLive() {
     requestAnimationFrame(frame);
   };
 
+  bootStatus('Warming shaders…');
   warmComposer(st.renderer, st.composer, st.scene, st.camera).then(() => requestAnimationFrame(frame));
   window.LIVE = {
     st,

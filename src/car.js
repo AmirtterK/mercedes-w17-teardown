@@ -3,7 +3,9 @@
 // cutaway & X-ray transparency, integrated directly around the animated Brixworth M17 90° V6 power unit.
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import {buildSpiralVolute, loftCurve, makeW17Textures} from './aero.js';
+import {bootBytes, bootStatus} from './boot.js';
 import {BANK, bankXY, CAR, chargeOf, CYL, E, FIRE, liftEx, liftIn, piston, psi, VALVE} from './kin.js';
 import {
   addCounterweights,
@@ -22,6 +24,43 @@ import glbUrl from './assets/w17_web.glb?url';
 
 const V3 = THREE.Vector3;
 const D2R = Math.PI / 180;
+
+// On-disk size of src/assets/w17_web.glb, used for the download bar because a
+// Brotli response is chunked and carries no Content-Length. Update if the model
+// is re-encoded.
+const MODEL_BYTES = 3650760;
+
+// Read the response body in chunks so the boot overlay can show real progress
+// instead of a frozen spinner while the model streams in.
+async function readBody(res, total) {
+  if (!res.body?.getReader) {
+    const buf = await res.arrayBuffer();
+    bootBytes(buf.byteLength, total);
+    return buf;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let got = 0;
+  let shown = 0;
+  for (;;) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    got += value.byteLength;
+    if (got - shown >= 131072) {
+      shown = got;
+      bootBytes(got, total);
+    }
+  }
+  bootBytes(got, total);
+  const out = new Uint8Array(got);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.byteLength;
+  }
+  return out.buffer;
+}
 
 function ovalRing(cx, y0, y1, rx, skewTop = 0.72, botFlat = 0.72) {
   const ym = (y0 + y1) * 0.5;
@@ -145,12 +184,18 @@ export async function buildW17() {
 
   // ------------------------------------------------------------ 1. LOAD REAL 2026 MERCEDES W17 GLB
   const loader = new GLTFLoader();
-  const glbRes = await fetch(glbUrl);
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  bootStatus('Downloading the W17…');
+  // credential mode must match the <link rel=preload crossorigin> injected by
+  // vite.config.js or the browser downloads the model twice.
+  const glbRes = await fetch(glbUrl, {mode: 'cors', credentials: 'include'});
   if (!glbRes.ok) throw new Error(`W17 model failed to load (${glbRes.status})`);
-  const glbBuf = await glbRes.arrayBuffer();
+  const glbBuf = await readBody(glbRes, MODEL_BYTES);
+  bootStatus('Parsing the W17…');
   const gltf = await new Promise((resolve, reject) => {
     loader.parse(glbBuf, '', resolve, reject);
   });
+  bootStatus('Assembling the W17…');
 
   const glbGroup = gltf.scene;
   // GLB tyres rest at Y = -0.044 m -> lift +0.044 m so tyres rest flush on y = 0 studio floor
