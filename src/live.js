@@ -41,18 +41,33 @@ export async function runLive() {
   const tourCursor = makeCursor(ui);
   const frameConsole = makeConsoleFrame(ui, st);
 
+  // Effect tiers only spend GPU time on post-processing (AO, MSAA, shadow maps).
+  // Resolution is kept separate: phones have 3x panels, so rendering them at 1x
+  // (the old `pr` values) was what made the car look soft and out of focus.
   const TIERS = [
-    {samples: 8, ao: true, shadow: 4096, pr: 2},
-    {samples: 4, ao: false, shadow: 2048, pr: 1.5},
-    {samples: 2, ao: false, shadow: 1024, pr: 1},
+    {samples: 8, ao: true, shadow: 4096},
+    {samples: 4, ao: false, shadow: 2048},
+    {samples: 2, ao: false, shadow: 1024},
   ];
   const light = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 700;
   let tier = light ? 2 : 0;
 
+  // Render at the real device pixel ratio: up to 3x on touch panels, 2x on desktop
+  // (or whatever the panel reports), with a pixel budget so a 4K display can't melt
+  // the GPU. `dprScale` is the only knob the frame-rate watchdog is allowed to turn,
+  // and it never drops below ~2x on a 3x phone.
+  const BUDGET = light ? 3.5e6 : 8.5e6;
+  let dprScale = 1;
+  const pixelRatio = (w, h) => {
+    const dpr = devicePixelRatio || 1;
+    const cap = Math.min(dpr, light ? 3 : 2, Math.sqrt(BUDGET / Math.max(1, w * h)));
+    return clamp(Math.max(1, cap) * dprScale, 1, 3);
+  };
+
   const fit = () => {
     const w = Math.max(320, innerWidth);
     const h = Math.max(320, innerHeight);
-    st.resize(w, h, clamp(devicePixelRatio || 1, 1, TIERS[tier].pr));
+    st.resize(w, h, pixelRatio(w, h));
   };
   const applyTier = () => {
     st.setQuality(TIERS[tier]);
@@ -337,8 +352,15 @@ export async function runLive() {
           perf.sum = 0;
           perf.n = 0;
           if (perf.slow >= (perf.age < 6 ? 1 : 2)) {
-            tier++;
-            applyTier();
+            // Drop expensive effects first; resolution is the last resort so the
+            // model stays sharp on the screens that can actually afford it.
+            if (tier < TIERS.length - 1) {
+              tier++;
+              applyTier();
+            } else if (dprScale > 0.66) {
+              dprScale = Math.max(0.66, dprScale - 0.17);
+              fit();
+            }
             Object.assign(perf, {age: 0, slow: 0});
           }
         }
